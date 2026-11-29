@@ -18,3 +18,47 @@
     if (meta) meta.setAttribute('content', '#000000');
   }
 })();
+
+// Recover from a stale page after a deploy. Cloudflare rewrites the HTML (it injects its analytics
+// beacon), which drops Vercel's ETag and leaves only a fixed Last-Modified, so a browser holding an
+// old copy keeps hearing "304 Not Modified" and loads script and style names the new deploy deleted:
+// a blank page. When one of those fails, fetch the page fresh into the HTTP cache and reload once.
+(function () {
+  var KEY = 'aw.staleReload';
+  window.addEventListener(
+    'error',
+    function (event) {
+      var el = event.target;
+      if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK')) return;
+      var url = el.src || el.href || '';
+      if (url.indexOf('/assets/') === -1) return;
+      try {
+        var last = Number(window.sessionStorage.getItem(KEY) || 0);
+        if (Date.now() - last < 60000) return; // reloaded a moment ago: do not loop
+        window.sessionStorage.setItem(KEY, String(Date.now()));
+      } catch (e) {
+        return;
+      }
+      var reload = function () {
+        window.location.reload();
+      };
+      if (window.fetch) {
+        // Ask for HTML as a page load does (these routes vary on Accept), and read the whole body
+        // so the fresh copy is stored before reloading.
+        window
+          .fetch(window.location.href, {
+            cache: 'reload',
+            credentials: 'same-origin',
+            headers: { Accept: 'text/html,application/xhtml+xml' },
+          })
+          .then(function (res) {
+            return res.text();
+          })
+          .then(reload, reload);
+      } else {
+        reload();
+      }
+    },
+    true
+  );
+})();
