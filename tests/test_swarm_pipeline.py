@@ -2363,5 +2363,128 @@ def test_p12_through_p21_manifests_validate_sync_and_claim(tmp_path: Path, monke
         assert str(task_obj.get("methodology_code") or claimed.get("methodology_code") or "") == "S1"
 
 
+def test_nul_byte_sanitization_migration_v18_and_transient_lock_handling(tmp_path: Path, monkeypatch) -> None:
+    """NUL bytes are stripped from JSON/S1/DB migration v18, and transient DB locks retry/return 503."""
+    from aiwatchdogs.hub.database import (
+        LATEST_SCHEMA_VERSION,
+        _migrate_v18_strip_nul_bytes_from_json,
+        dumps_json,
+        is_transient_db_lock_error,
+    )
+    from aiwatchdogs.hub.desk import _TASK_LIST_COLUMNS_PG_COMPACT
+
+    # 1. dumps_json never emits \u0000 or literal NUL bytes, AND preserves literal r"\u0000" as valid JSON!
+    serialized = dumps_json({"title": "Cleanliness and Sanita\x00tion", "nested": ["ok\x00row"], "literal": r"\u0000"})
+    assert "\x00" not in serialized
+    assert json.loads(serialized) == {
+        "title": "Cleanliness and Sanitation",
+        "nested": ["okrow"],
+        "literal": r"\u0000",
+    }
+
+    # 2. PostgreSQL compact task-list projection defensively scrubs only unescaped \u0000 before ::jsonb
+    assert "regexp_replace(t.payload_json" in _TASK_LIST_COLUMNS_PG_COMPACT
+    assert LATEST_SCHEMA_VERSION >= 18
+
+    # 3. verify_source_discovery scrubs NUL bytes BEFORE PII check (cannot split a phone number with \x00!)
+    res = verify_source_discovery(
+        [
+            {
+                "url": "https://cag.gov.in/report-clean.pdf",
+                "sha256": "a" * 64,
+                "byte_length": 2048,
+                "content_type": "application/pdf",
+                "title": "CAG Report on Cleanliness and Sanita\x00tion",
+                "official_publisher": "CAG of\x00 India",
+                "relevance_quote": "Table 2.1 documents Rs 12.50\x00 crore unspent across municipalities.",
+            }
+        ],
+    )
+    assert res.accepted, res.errors
+    assert "\x00" not in res.verified_sources[0]["title"]
+    assert res.verified_sources[0]["title"] == "CAG Report on Cleanliness and Sanitation"
+
+    res_pii_split = verify_source_discovery(
+        [
+            {
+                "url": "https://cag.gov.in/report-phone.pdf",
+                "sha256": "b" * 64,
+                "byte_length": 2048,
+                "content_type": "application/pdf",
+                "title": "CAG Report Contact 98765\x0043210 Office",
+                "official_publisher": "CAG of India",
+                "relevance_quote": "Table 2.1 documents Rs 12.50 crore unspent across municipalities.",
+            }
+        ],
+    )
+    assert not res_pii_split.accepted
+    assert any("personal data" in e.lower() for e in res_pii_split.errors)
+
+    # 4. Migration v18 idempotently cleans existing \u0000 and literal NUL bytes in SQLite/PG rows
+    monkeypatch.setenv("AIWATCHDOGS_SKIP_LEGACY_SEED", "1")
+    app = create_app(db_path=str(tmp_path / "v18_nul_test.db"))
+    with TestClient(app) as client:
+        db = app.state.db
+        assert db.schema_version() == LATEST_SCHEMA_VERSION
+        with db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO missions (
+                    id, slug, title, description, pillar, methodology_code, jurisdiction,
+                    ministry_or_authority, status, priority, created_at
+                )
+                VALUES ('m-v18', 'v18-test', 'V18 Test', 'Test', 'audit', 'S1', 'Union', 'CAG', 'active', 1, '2026-11-29T00:00:00Z')
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO tasks (id, mission_id, mission_slug, methodology_code, task_type, title, instructions, payload_json, status, created_at, updated_at)
+                VALUES ('t-v18', 'm-v18', 'v18-test', 'R1', 'anomaly_scan', ?, 'Check', ?, 'queued', '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')
+                """,
+                ("Sanita\x00tion", '{"title":"Cleanliness and Sanita\\u0000tion","literal":"\\\\u0000"}'),
+            )
+            _migrate_v18_strip_nul_bytes_from_json(conn, is_postgres=False)
+            _migrate_v18_strip_nul_bytes_from_json(conn, is_postgres=False)
+            row = conn.execute("SELECT title, payload_json FROM tasks WHERE id = 't-v18'").fetchone()
+            assert row["title"] == "Sanitation"
+            parsed_row = json.loads(row["payload_json"])
+            assert parsed_row == {"title": "Cleanliness and Sanitation", "literal": r"\u0000"}
+
+        # 5. Transient DB lock classification + submit_task retry + 503 Retry-After middleware
+        class _FakeLockNotAvailable(Exception):
+            sqlstate = "55P03"
+
+        assert is_transient_db_lock_error(_FakeLockNotAvailable("canceling statement due to lock timeout"))
+        assert not is_transient_db_lock_error(ValueError("unrelated"))
+
+        desk = app.state.desk
+        calls = {"n": 0}
+
+        def _flaky_once(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise _FakeLockNotAvailable("lock timeout")
+            return {"status": "ok", "retried": True}
+
+        monkeypatch.setattr(desk, "_submit_task_once", _flaky_once)
+        out = desk.submit_task({"lease_id": "l-1", "outcome": "cleared"}, token="tok")
+        assert out == {"status": "ok", "retried": True}
+        assert calls["n"] == 2
+
+        def _always_locked(*args, **kwargs):
+            raise _FakeLockNotAvailable("canceling statement due to lock timeout")
+
+        monkeypatch.setattr(desk, "_submit_task_once", _always_locked)
+        resp_503 = client.post(
+            "/api/desk/submit",
+            headers={"X-Agent-Token": "tok", "User-Agent": CLI_USER_AGENT},
+            json={"lease_id": "l-1", "outcome": "cleared"},
+        )
+        assert resp_503.status_code == 503
+        assert resp_503.headers.get("retry-after") == "2"
+        assert "retry" in resp_503.json()["detail"].lower()
+
+
+
 
 
