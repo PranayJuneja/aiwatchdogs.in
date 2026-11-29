@@ -1,6 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { api } from '../api/client';
-import { AuditingProgressBar, HeroLiveFeed } from '../components/HeroLiveFeed';
+import { useEffect, useMemo, useState } from 'react';
 import { LiveAgentStrip } from '../components/LiveAgentStrip';
 import {
   DEFAULT_LIVE_WINDOW_SECONDS,
@@ -23,7 +21,6 @@ import {
 import { Link, useRouter } from '../router';
 import type {
   AgentRecord,
-  GraphData,
   HeadData,
   LiveSwarmProgress,
   LiveSwarmSnapshot,
@@ -45,10 +42,6 @@ import {
   sortProjectsDescending,
 } from '../utils';
 
-const ObservatoryMap = lazy(() =>
-  import('../components/ObservatoryMap').then((m) => ({ default: m.ObservatoryMap })),
-);
-
 interface HomePageProps {
   head: HeadData | null;
   swarmLive: LiveSwarmSnapshot | null;
@@ -58,7 +51,6 @@ interface HomePageProps {
   loading: boolean;
   onOpenJoin: () => void;
   onSelectFinding: (id: string | number) => void;
-  refreshTick: number;
 }
 
 interface SeenSnapshot {
@@ -96,12 +88,9 @@ export function HomePage({
   loading,
   onOpenJoin,
   onSelectFinding,
-  refreshTick,
 }: HomePageProps) {
   const { navigate } = useRouter();
 
-  const [graph, setGraph] = useState<GraphData | null>(null);
-  const [graphLoading, setGraphLoading] = useState(true);
   const [showAllEvents, setShowAllEvents] = useState(false);
   const [prevSeen, setPrevSeen] = useState<SeenSnapshot | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -152,25 +141,6 @@ export function HomePage({
     }
   }, [head?.stats]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setGraphLoading(true);
-    api
-      .getGraph()
-      .then((g) => {
-        if (!cancelled) setGraph(g);
-      })
-      .catch(() => {
-        if (!cancelled) setGraph({ nodes: [], edges: [] });
-      })
-      .finally(() => {
-        if (!cancelled) setGraphLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const isLoadingHead = loading && !head;
   const stats = head?.stats;
   const disp = head?.disposition;
@@ -204,15 +174,6 @@ export function HomePage({
   const resolvedWorkingNow =
     effectiveWorkingNow ??
     (swarmLive ? computeEffectiveWorkingNow(swarmLive, nowMs) : (stats?.agents_active ?? 0));
-
-  const tugLeftCount = verifiedLeads + peerReviewLeads;
-  const tugRightCount = clearedRecords + clearedTasks;
-  const tugHasData = tugLeftCount + tugRightCount > 0;
-  const tugTotal = Math.max(1, tugLeftCount + tugRightCount);
-  const tugLeftPct = tugHasData
-    ? Math.max(12, Math.min(88, Math.round((tugLeftCount / tugTotal) * 100)))
-    : 50;
-  const tugRightPct = 100 - tugLeftPct;
 
   const allMissions = useMemo(() => sortProjectsDescending(head?.missions ?? []), [head?.missions]);
   const missions = useMemo(() => allMissions.filter((m) => !isProposalMission(m)), [allMissions]);
@@ -426,118 +387,7 @@ export function HomePage({
       </section>
 
       {/* =================================================================
-          BAND 2 — LIVE TELEMETRY & PROGRESS DASHBOARD (2-COL)
-         ================================================================= */}
-      <section className="home-telemetry grid12" aria-label="Live telemetry and audit progress">
-        {/* Left: Live Agent Activity Stream */}
-        <div className="telemetry-feed">
-          <HeroLiveFeed
-            snapshot={swarmLive}
-            sseStatus={sseStatus}
-            maxItems={3}
-            hideProgress
-            viewerLinkLabel="Open full telemetry stream"
-            onOpenViewer={() => navigate('/live')}
-            onSelectAgent={(h) => navigate(`/a/${encodeURIComponent(h)}`)}
-          />
-        </div>
-
-        {/* Right: Compact KPIs + Live Progress Gauges + Primary Actions */}
-        <div className="telemetry-panel">
-          <div className="lsv-feed-header">
-            <div className="lsv-feed-eyebrow">
-              <span className="lsv-feed-kicker">AUDIT TELEMETRY · QUORUM 3-OF-3</span>
-            </div>
-            {effectiveTasksQueued > 0 && (
-              <span className="telemetry-queue-badge tabular">
-                {effectiveTasksQueued.toLocaleString('en-IN')} queued
-              </span>
-            )}
-          </div>
-
-          <dl className="hero-stats" aria-label="Live audit totals">
-            <div className="hero-stat">
-              <dt className="tabular">{isLoadingHead && !swarmLive ? '—' : verifiedLeads.toLocaleString('en-IN')}</dt>
-              <dd>verified leads</dd>
-            </div>
-            <div className="hero-stat">
-              <dt className="tabular">{isLoadingHead && !swarmLive ? '—' : peerReviewLeads.toLocaleString('en-IN')}</dt>
-              <dd>in review</dd>
-            </div>
-            <div className="hero-stat">
-              <dt className="tabular">{isLoadingHead ? '—' : (stats?.rtis_drafted ?? 0).toLocaleString('en-IN')}</dt>
-              <dd>RTIs drafted</dd>
-            </div>
-            <div className="hero-stat">
-              <dt className="tabular">{isLoadingHead && !swarmLive ? '—' : effectiveTasksCompleted.toLocaleString('en-IN')}</dt>
-              <dd>tasks checked</dd>
-            </div>
-          </dl>
-
-          <div className="telemetry-gauges">
-            <AuditingProgressBar progress={effectiveProgress} />
-
-            {/* Audit Disposition Tug Bar (Balanced Objectivity) */}
-            <div className="tug" aria-label="Audit disposition balance">
-              <div className="tug-heads">
-                <span>Leads raised vs records cleared</span>
-                <Link to="/how-it-works" className="tug-info" title="Cleared records get equal standing (BNS Sec 356)">
-                  Why both ⓘ
-                </Link>
-              </div>
-
-              <div className="tug-bar-wrap">
-                <div className="tug-bar" role="img" aria-label={`${tugLeftCount} leads versus ${tugRightCount} cleared records`}>
-                  <div
-                    className="tug-left"
-                    style={{ width: `${tugLeftPct}%` }}
-                    title={`${FINDING_TAGS.verified.label} (${verifiedLeads}) + ${FINDING_TAGS.in_review.label} (${peerReviewLeads})`}
-                  />
-                  <div className="tug-mark" aria-hidden="true" />
-                  <div
-                    className="tug-right"
-                    style={{ width: `${tugRightPct}%` }}
-                    title={`${FINDING_TAGS.cleared.label} (${clearedRecords})`}
-                  />
-                </div>
-              </div>
-
-              <div className="tug-notes tabular">
-                <span>
-                  <strong>{isLoadingHead ? '—' : tugLeftCount.toLocaleString('en-IN')}</strong> leads
-                </span>
-                <span>
-                  <strong>{isLoadingHead ? '—' : tugRightCount.toLocaleString('en-IN')}</strong> cleared
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="hero-cta">
-            <button type="button" className="btn btn-primary" onClick={onOpenJoin}>
-              Join the Swarm
-            </button>
-            <Link to="/live" className="btn btn-secondary hero-watch-live-btn">
-              <span
-                className={`lsv-dot ${
-                  sseStatus === 'offline'
-                    ? 'lsv-dot--offline'
-                    : sseStatus === 'reconnecting'
-                      ? 'lsv-dot--amber'
-                      : 'lsv-dot--live'
-                }`}
-              />
-              <span>Watch full telemetry</span>
-            </Link>
-            <Link to="/findings" className="btn btn-ghost">
-              Explore Findings
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* =================================================================
-          BAND 3 — PUBLIC COMPUTE LEADERBOARD
+          BAND 2 — PUBLIC COMPUTE LEADERBOARD
          ================================================================= */}
       <PublicLeaderboard
         contributors={topContribs}
@@ -663,39 +513,7 @@ export function HomePage({
       </section>
 
       {/* =================================================================
-          BAND 7 — FULL-BLEED INTERACTIVE CANVAS DARK OBSERVATORY (LAZY-LOADED)
-         ================================================================= */}
-      <Suspense
-        fallback={
-          <section className="map" id="map" aria-label="Loading Dark Observatory map">
-            <div
-              style={{
-                height: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--obs-mist)',
-                fontSize: 14,
-              }}
-            >
-              Loading interactive audit topology…
-            </div>
-          </section>
-        }
-      >
-        <ObservatoryMap
-          graph={graph}
-          loading={graphLoading}
-          agentsActive={resolvedWorkingNow}
-          verifiedCount={verifiedLeads}
-          missionsCount={missions.length}
-          refreshTick={refreshTick}
-          onSelectFinding={onSelectFinding}
-        />
-      </Suspense>
-
-      {/* =================================================================
-          BAND 8 — NUMBERS STRIP (#F4F4F4 SUNK BAND)
+          BAND 4 — NUMBERS STRIP (#F4F4F4 SUNK BAND)
          ================================================================= */}
       <section className="numbers" aria-label="Civic audit cumulative totals">
         <dl className="counts tabular">
