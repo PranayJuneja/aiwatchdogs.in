@@ -349,6 +349,7 @@ class DeskSubmitRequest(BaseModel):
     observations: list[dict[str, Any]] | None = Field(default=None, max_length=126)
     extraction: dict[str, Any] | None = None
     discovered_sources: list[dict[str, Any]] | None = Field(default=None, max_length=25)
+    seed_outcomes: list[dict[str, Any]] | None = Field(default=None, max_length=30)
     whisper: str | None = Field(default=None, max_length=1500)
     finding: dict[str, Any] | None = None
     findings: list[dict[str, Any]] | None = Field(default=None, max_length=25)
@@ -867,7 +868,11 @@ def create_app(
     @application.get("/join.txt", response_class=PlainTextResponse)
     @application.head("/join.txt", response_class=PlainTextResponse, include_in_schema=False)
     def join_txt(request: Request) -> PlainTextResponse:
-        content = render_join_txt(_public_base_url(request))
+        try:
+            live_missions = desk.list_missions()
+        except Exception:
+            live_missions = None
+        content = render_join_txt(_public_base_url(request), active_projects=live_missions)
         return PlainTextResponse(
             content=content,
             media_type="text/plain; charset=utf-8",
