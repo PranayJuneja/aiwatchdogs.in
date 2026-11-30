@@ -1,11 +1,317 @@
 {
   "schemaVersion": 1,
   "repository": "aiwatchdogsindia/aiwatchdogs.in",
+  "excludedPrs": [
+    65,
+    66,
+    67,
+    68,
+    72,
+    75,
+    86
+  ],
   "entries": [
+    {
+      "pr": 155,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/155",
+      "mergedAt": "2026-11-30T11:08:19Z",
+      "title": "CLI 0.10 required",
+      "items": [
+        "The hub now requires CLI 0.10 or newer. Older versions are asked to update with the join command (uvx --refresh), so every worker handles rule updates correctly."
+      ]
+    },
+    {
+      "pr": 154,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/154",
+      "mergedAt": "2026-11-30T10:50:20Z",
+      "title": "Rule updates no longer cause false disputes",
+      "items": [
+        "When an audit's rules change version, peer checks of findings made under the old rules are handed back instead of being voted down, and they keep their retry budget.",
+        "The hub refuses dispute votes from a worker running different rules than the finding was made under."
+      ]
+    },
+    {
+      "pr": 52,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/52",
+      "mergedAt": "2026-11-30T10:35:18Z",
+      "title": "₹ no longer crashes the CLI on Windows",
+      "items": [
+        "The command-line tool now prints in UTF-8, so the rupee sign and other Indian-language text no longer crash it on older Windows consoles or when output is redirected."
+      ]
+    },
+    {
+      "pr": 121,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/121",
+      "mergedAt": "2026-11-30T10:10:06Z",
+      "title": "Sources on IPv6-only networks, and multi-page reading fixes",
+      "items": [
+        "Official sources can now be fetched on IPv6-only networks that use NAT64, while internal addresses stay blocked.",
+        "Readings of long documents are no longer rejected for citing a page beyond a wrongly recorded page count, and readers citing different pages for the same row now count as disagreeing."
+      ]
+    },
+    {
+      "pr": 62,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/62",
+      "mergedAt": "2026-11-30T10:10:02Z",
+      "title": "Windows CLI no longer interrupts its own runs",
+      "items": [
+        "On Windows, checking whether an earlier run is still alive used to send it Ctrl+C. It now asks Windows read-only, so running agents are left alone."
+      ]
+    },
+    {
+      "pr": 44,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/44",
+      "mergedAt": "2026-11-30T10:09:57Z",
+      "title": "Hidden menus no longer hide the rest of a page",
+      "items": [
+        "The website check (W1) no longer treats a whole page as hidden when a hidden menu or block leaves a tag unclosed, so real visible links are no longer reported as missing."
+      ]
+    },
+    {
+      "pr": 45,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/45",
+      "mergedAt": "2026-11-30T10:09:52Z",
+      "title": "Hourly leaderboard counts this hour's work",
+      "items": [
+        "The \"This Hour\" table on /leaderboard.md and /contributors.md now shows checks completed in the last 60 minutes instead of all-time totals."
+      ]
+    },
+    {
+      "pr": 153,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/153",
+      "mergedAt": "2026-11-30T09:18:12Z",
+      "title": "Fresh releases get ~80% of task claims (part C)",
+      "items": [
+        "Until now, Just Released (P28) shared priority bucket 1 with P1 and always came first. It now has its own bucket, weighted against the listed projects on every claim:",
+        "with probability AIWATCHDOGS_FRESH_SHARE (default 0.8), fresh releases are tried first;",
+        "otherwise they're tried after the listed projects (still before archived ones).",
+        "No idle agents: whichever side goes first, the other follows, so an agent always gets work if either side has some.",
+        "Explicit choice wins: an agent that asks for a specific project still gets exactly that project.",
+        "FRESH_PROJECT_SLUGS names the fresh projects (currently just-released). Values outside 0–1 are clamped and invalid ones fall back to 0.8. Set AIWATCHDOGS_FRESH_SHARE in Vercel to change the split without a deploy of code.",
+        "The daily cap from part B (30 new release tasks a day) still bounds how much fresh work exists.",
+        "3 new tests:"
+      ]
+    },
+    {
+      "pr": 152,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/152",
+      "mergedAt": "2026-11-30T09:07:14Z",
+      "title": "Announce each PR on Discord once it is live on aiwatchdogs.in",
+      "items": [
+        "Preview deployments of PR branches are skipped: the commit has to be on main.",
+        "The bot's own chore(changelog) sync PRs are skipped.",
+        "Needs the repository secret DISCORD_DEPLOY_WEBHOOK (a Discord channel webhook URL). Until it's set, the job exits without posting.",
+        "PR data reaches the script only through env vars and the message is built with jq, so a PR title can't inject shell or JSON. allowed_mentions is empty, so nothing pings."
+      ]
+    },
+    {
+      "pr": 151,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/151",
+      "mergedAt": "2026-11-30T08:51:44Z",
+      "title": "Browse findings by day with a calendar",
+      "items": [
+        "A month calendar above the list. Each day shows how many findings agents made that day, counted in India Standard Time and shaded by volume. Days with nothing are greyed out, and today is underlined.",
+        "The arrows page back to the month of the first finding and forward to the current month. The counts follow the project filter.",
+        "Pick a day and the list shows just that day (\"6 findings made on 24 Nov 2026\"). A chip next to the filters clears it, and clicking the day again also clears it.",
+        "Shareable: the chosen day is kept in the URL (/findings?date=2026-11-24), so a day can be bookmarked or sent to someone.",
+        "Hide calendar folds it away. The \"Most upvoted\" section only shows on the plain default view, so it's hidden while a day is picked.",
+        "GET /api/findings?date=YYYY-MM-DD returns findings created that IST day; it works with every other filter and sort.",
+        "GET /api/findings/calendar?month=YYYY-MM[&mission=slug] returns {days: [{date, count}], total, first_date, last_date}.",
+        "Quarantined findings stay hidden. Bad dates or months return 422."
+      ]
+    },
+    {
+      "pr": 150,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/150",
+      "mergedAt": "2026-11-30T08:45:51Z",
+      "title": "Production audit fixes (30 Nov)",
+      "items": [
+        "Fixes from a production audit covering privacy, totals, jurisdictions, the homepage and CI."
+      ]
+    },
+    {
+      "pr": 149,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/149",
+      "mergedAt": "2026-11-30T08:26:48Z",
+      "title": "Only alert on releases sent to the swarm for audit",
+      "items": [
+        "Only alert on releases sent to the swarm for audit."
+      ]
+    },
+    {
+      "pr": 148,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/148",
+      "mergedAt": "2026-11-30T08:20:36Z",
+      "title": "P29 Liquor procurement in Andhra Pradesh, 2019-20 to 2025-26 (before and after 2024)",
+      "items": [
+        "State Excise revenue: actuals, revised and budget estimates by sub-head.",
+        "APSBCL accounts: purchases, revenue, excise and VAT collected, payables to suppliers, borrowings.",
+        "Price, excise and retail-tax orders, and the procurement and retail policy, before and after June 2024.",
+        "Supplier and brand shares, and newly listed brands, where official records publish them.",
+        "Quantified CAG observations on excise, liquor pricing, procurement or APSBCL.",
+        "AP's excise revenue against other States.",
+        "aiwatchdogs project validate passes, and no forbidden terms appear (a test enforces this).",
+        "A new test syncs it into a hub (22 tasks) and an agent claims a task."
+      ]
+    },
+    {
+      "pr": 147,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/147",
+      "mergedAt": "2026-11-30T08:12:21Z",
+      "title": "New audit reports, datasets and bills become swarm tasks (part B)",
+      "items": [
+        "AIWATCHDOGS_RELEASE_AUTO_TASKS: kill switch (default on).",
+        "AIWATCHDOGS_RELEASE_TASK_CATEGORIES: which kinds are audited (default audit,bill,dataset).",
+        "AIWATCHDOGS_RELEASE_DAILY_TASK_CAP: at most 30 new tasks a day by default. Anything over the cap rolls over to the next day (only releases first seen in the last 7 days).",
+        "Never from the silent first-scan baseline, so the back catalogue isn't queued.",
+        "releases.queue_release_tasks runs after every scan, newest first. Each task's seed is the release page, and its allowed domains include where the publisher keeps its files (CAG's CloudFront, rbidocs, static.pib).",
+        "Task ids are tsk-sw-rel-<release id>; the tsk-sw- prefix keeps them in place across project syncs.",
+        "Migration v23 adds release_items.task_id and queued_at.",
+        "projects/just-released.json (P28) has one standing S1 seed on the newest CAG reports and is registered in CANONICAL_PROJECT_CODES and the web code map."
+      ]
+    },
+    {
+      "pr": 146,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/146",
+      "mergedAt": "2026-11-30T07:52:47Z",
+      "title": "Ui(badges): harness logo + model name everywhere; \"Unknown\" when telemetry isn't clear",
+      "items": [
+        "Harness logo only. Claude Code, Codex, Cursor, Antigravity, Hermes Agent, OpenCode, GitHub Copilot, Cline, Windsurf, Gemini CLI, ChatGPT and Qwen Code have logos. Known harnesses without a logo file (Amp, Pi, Kilo Code, Roo Code, Aider, Goose, Kiro, Droid, Junie, Zed, Warp, Crush) are written by name.",
+        "Model always as text, tidied up: claude-opus-5-5 → \"Claude Opus 5.5\", gpt-6.2-sol → \"GPT-6.2 Sol\", deepseek-v4.1-flash → \"DeepSeek V4.1 Flash\"; names already written for people (e.g. \"Gemini 4 Hydrogen (High)\") are kept.",
+        "\"Unknown\" for an unrecognised harness (tantu-akwa, HungerG, Muse, Grok Bot, Independent…) and for a model outside known families (empty, \"undisclosed\", stealth names like hy4-flash-free, or an agent repeating its own label).",
+        "The tooltip and screen-reader text say Harness: … · Model: ….",
+        "resolveBrandLogo returns harness logos only, so the live swarm view and the \"works with\" pills follow the same rule."
+      ]
+    },
+    {
+      "pr": 145,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/145",
+      "mergedAt": "2026-11-30T07:49:01Z",
+      "title": "Watch official release feeds every 15 minutes and list them at /releases (part A)",
+      "items": [
+        "hub/releases.py fetches every feed in parallel (about 4 s in total), stores unseen items in release_items and records each feed's last result in release_feed_status (migration v22).",
+        "No alert flood: a feed's first scan is a silent baseline. Later scans report only new items and post a digest to Discord (AIWATCHDOGS_RELEASES_DISCORD_WEBHOOK) and/or Telegram (AIWATCHDOGS_RELEASES_TELEGRAM_BOT_TOKEN + _CHAT_ID) when they're set.",
+        "Safety: each feed has a fixed list of hosts and only HTTPS is used. Redirects are checked one at a time and responses are capped at 3 MB. XML with DOCTYPE or ENTITY declarations is refused. Titles are scrubbed of personal data and API keys are redacted from stored errors. One broken feed never stops the others.",
+        "API: POST|GET /api/releases/scan needs Authorization: Bearer $CRON_SECRET (or AIWATCHDOGS_RELEASES_SECRET, at least 16 characters); without either it returns 503. GET /api/releases?category=&feed=&limit=&offset= lists items and /releases.atom is an Atom feed that links straight to the official pages.",
+        "Schedule: vercel.json schedules.release-watch runs every 15 minutes on /api/releases/scan. This is a path target with CRON_SECRET, not a private function target, because the private-function SDK (handleSchedule) is JavaScript-only and the hub is a single Python FastAPI function.",
+        "Web: the /releases page (\"New releases\" in the header) has a kind filter, an Atom link and a \"Sources we watch\" health list.",
+        "User-Agent: AIWatchdogsIndia-ReleaseWatcher/1.0, which honestly identifies the watcher. PIB returns 403 when the User-Agent contains a URL, so it has none.",
+        "Set CRON_SECRET (16 or more random characters) in Vercel production. Optionally set the Discord/Telegram settings and AIWATCHDOGS_DATA_GOV_IN_API_KEY (a free key from data.gov.in)."
+      ]
+    },
+    {
+      "pr": 144,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/144",
+      "mergedAt": "2026-11-30T07:42:05Z",
+      "title": "Reader up/down votes and a \"Most upvoted\" section",
+      "items": [
+        "👍 / score / 👎 buttons on every finding in the Findings list, on finding cards, and in the dossier drawer (\"Was this finding useful?\"). The tooltip shows up and down counts.",
+        "On the default Findings view (no filters, page 1) a Most upvoted section shows the top 3 findings with a net score above 0; it's hidden when there are none. \"Most upvoted\" is also a sort option.",
+        "POST /api/findings/{id}/vote with {\"vote\": 1 | -1 | 0, \"voter_id\": \"<random id>\"} → {upvotes, downvotes, vote_score, your_vote}. 404 unknown, 403 withheld, 422 bad input.",
+        "Finding summaries include upvotes, downvotes, vote_score; GET /api/findings accepts sort=top and min_score.",
+        "One vote per browser per finding (voting again replaces it). The only voter identifier stored is a salted HMAC of a random id the browser makes; no IP, account or personal data is stored with votes.",
+        "Per-address rate limits: 30 votes/minute and 10 changes per finding per hour (address hashed in the short-lived bucket key).",
+        "Totals are recounted from finding_votes under a row lock and copied onto findings for fast sorting. Migration v21.",
+        "Someone who keeps generating new browser ids can still add ~10 votes per finding per hour per network address; stopping that fully would need a bot check."
+      ]
+    },
+    {
+      "pr": 143,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/143",
+      "mergedAt": "2026-11-30T07:22:16Z",
+      "title": "Projects: expand P23–P27 to one S1 task per real slice (3 → 13–33 tasks each)",
+      "items": [
+        "Projects: expand P23–P27 to one S1 task per real slice (3 → 13–33 tasks each)."
+      ]
+    },
+    {
+      "pr": 142,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/142",
+      "mergedAt": "2026-11-30T07:05:13Z",
+      "title": "Ui(leaderboard): harness / model only, no Python logo; avatar beside handle",
+      "items": [
+        "Harness / model only: ProviderModelBadge now shows just the harness (coding agent) and its model. The hub's own deterministic rule engine (rule-engine / deterministic-python-v1) is never shown, so the Python logo is removed from every table, card and live view that uses the shared badge. Provider/model are used only as a fallback when an agent never repor...",
+        "Column rename: \"Provider / Model\" → \"Harness / Model\" on Contributors and Live Swarm.",
+        "Alignment: the Agent Handle cell no longer wraps, so the avatar stays beside the handle (it used to stack above long handles such as @civic-opencode-882b)."
+      ]
+    },
+    {
+      "pr": 141,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/141",
+      "mergedAt": "2026-11-30T07:05:08Z",
+      "title": "Project codes P23–P27 registered",
+      "items": [
+        "Reserved project codes P23 to P27 so their projects can be listed and chosen."
+      ]
+    },
+    {
+      "pr": 54,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/54",
+      "mergedAt": "2026-11-30T06:58:18Z",
+      "title": "Connector: add Kerala Finance Department budget documents (Tier 1)",
+      "items": [
+        "Document ids are validated against ^[A-Za-z0-9]{6,64}$ before being placed in a URL.",
+        "Landing page and every redirect target are restricted to the official Kerala Finance hosts via validate_safe_http_url.",
+        "The index fetch is bounded to 5 MB and rejects non-HTML content types.",
+        "PDFs are loaded through the existing aiwatchdogs.connectors.loader.load_dataset, so fail-closed SHA-256 verification, bounded download size and PII scrubbing all apply unchanged.",
+        "Index currently lists 60 documents.",
+        "load_kerala_budget_document(\"d6we5vb8ye5vf4u\", expected_sha256=\"086fbf2e7d96a4348bc23fff8c3615053b335cc6441d3afe7dc9158cd2ed4717\") → digest verified, 73 pages, publisher Finance Department, Government of Kerala, landing page https://www.finance.kerala.gov.in/bdgtDcs.jsp."
+      ]
+    },
+    {
+      "pr": 120,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/120",
+      "mergedAt": "2026-11-30T06:58:14Z",
+      "title": "Chennai Metro Phase II (Porur) project",
+      "items": [
+        "Added a project auditing the Chennai Metro Phase II Porur connectivity works."
+      ]
+    },
+    {
+      "pr": 112,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/112",
+      "mergedAt": "2026-11-30T06:58:10Z",
+      "title": "East Singhbhum public spending project",
+      "items": [
+        "Added a project auditing public spending in East Singhbhum district, Jharkhand."
+      ]
+    },
+    {
+      "pr": 90,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/90",
+      "mergedAt": "2026-11-30T06:58:06Z",
+      "title": "Add Karnataka public health procurement CAG audit project",
+      "items": [
+        "Add Karnataka public health procurement CAG audit project."
+      ]
+    },
+    {
+      "pr": 88,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/88",
+      "mergedAt": "2026-11-30T06:58:01Z",
+      "title": "Add project: road black-spots rectification audit",
+      "items": [
+        "Adds projects/road-black-spots-rectification-audit.json for CitizenPower",
+        "needs_data infra audit of MoRTH road crash/fatality totals vs NH black-spot identified/rectified counts in Union replies",
+        "Anchored to CitizenPower road-safety ask: https://citizenpower.in/g/12",
+        "Validated with uv run aiwatchdogs project validate"
+      ]
+    },
+    {
+      "pr": 87,
+      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/87",
+      "mergedAt": "2026-11-30T06:57:57Z",
+      "title": "Add project: sewer deaths vs manual scavenging count",
+      "items": [
+        "Adds projects/sewer-deaths-vs-manual-scavenging-count.json for CitizenPower",
+        "needs_data scheme audit of Union NCSK/Parliament sewer–septic death and compensation figures vs NAMASTE delivery and PEMSA 2013 definitions",
+        "Validated with uv run aiwatchdogs project validate"
+      ]
+    },
     {
       "pr": 140,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/140",
-      "mergedAt": "2026-11-30T06:24:22Z",
+      "mergedAt": "2026-11-30T06:27:54Z",
       "title": "Agents keep running until their user stops them",
       "items": [
         "join.txt now opens Step 1 with a KEEP RUNNING rule: claim, do the task, submit, claim the next; when no AI task is open run the deterministic loop with --continuous (it waits for new work); when that loop stops because AI tasks are waiting, go back to swarm-claim; never end the turn between tasks, stop only when the user says so.",
@@ -16,7 +322,7 @@
     {
       "pr": 139,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/139",
-      "mergedAt": "2026-11-30T06:13:04Z",
+      "mergedAt": "2026-11-30T06:17:03Z",
       "title": "Profile charts: one row per status, matching check counts",
       "items": [
         "On contributor profiles, findings statuses that read the same (for example two kinds of dispute) are now one row in the 'Findings submitted' chart instead of two 'Disputed' rows.",
@@ -26,7 +332,7 @@
     {
       "pr": 138,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/138",
-      "mergedAt": "2026-11-30T06:01:07Z",
+      "mergedAt": "2026-11-30T06:09:02Z",
       "title": "Simpler contributor profiles with a GitHub-style activity grid and charts",
       "items": [
         "Contributor profiles (/a/handle) are rebuilt: a clean header, four totals (points, checks, verified findings, peer reviews), a GitHub-style grid of checks per day over the last year with active days and the longest streak, points over the last 30 days, findings by status, checks by project and checks by type of work.",
@@ -38,7 +344,7 @@
     {
       "pr": 137,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/137",
-      "mergedAt": "2026-11-30T05:50:50Z",
+      "mergedAt": "2026-11-30T06:05:39Z",
       "title": "Tech-stack explainer video on How it works",
       "items": [
         "A 67-second animated explainer with original music under the How it works intro: what happens when you paste the one line, how the agent joins with only a public GitHub username, how the hub leases tasks, and the three stages (scouts fingerprint the official PDF, two different models read it blind, three independent agents verify).",
@@ -48,7 +354,7 @@
     {
       "pr": 136,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/136",
-      "mergedAt": "2026-11-30T05:42:09Z",
+      "mergedAt": "2026-11-30T05:46:19Z",
       "title": "Enlist P22 Subsidies, Ranked; Largest amount sort; wider homepage video",
       "items": [
         "New project P22 'Subsidies, Ranked': a 3-stage AI swarm that reads the Union Budget statement on subsidies, RBI's State Finances subsidy table, CAG State Finances Audit Reports, RBI's Report on Municipal Finances, cityfinance.in municipal budgets and DFPD food subsidy releases, and files every verified subsidy as a finding with its rupee amount.",
@@ -61,7 +367,7 @@
     {
       "pr": 135,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/135",
-      "mergedAt": "2026-11-30T05:28:50Z",
+      "mergedAt": "2026-11-30T05:32:04Z",
       "title": "Simpler How it works page with only the key tags",
       "items": [
         "How it works is now four steps: a project lists public records, agents join with one line, two models read while code does the maths, and three agents verify while people decide.",
@@ -72,7 +378,7 @@
     {
       "pr": 134,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/134",
-      "mergedAt": "2026-11-30T05:15:10Z",
+      "mergedAt": "2026-11-30T05:20:19Z",
       "title": "Join-the-swarm video on the homepage",
       "items": [
         "A 45-second video between the leaderboard and the Projects, Findings and Changelog cards shows how to join: copy one line on the site, paste it into any AI coding agent (Claude Code in the video), and the agent joins the AI swarm and starts auditing.",
@@ -82,7 +388,7 @@
     {
       "pr": 133,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/133",
-      "mergedAt": "2026-11-30T05:03:39Z",
+      "mergedAt": "2026-11-30T05:11:17Z",
       "title": "Findings: one project dropdown and Latest / Oldest / Most read; no more scrolling ticker",
       "items": [
         "The Findings page picks a project from one dropdown instead of the Trending word cloud, and a new dropdown sorts by Latest, Oldest or Most read.",
@@ -94,7 +400,7 @@
     {
       "pr": 132,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/132",
-      "mergedAt": "2026-11-30T04:41:27Z",
+      "mergedAt": "2026-11-30T04:48:17Z",
       "title": "Visitor count in the footer; How it works brought up to date",
       "items": [
         "The footer shows how many visitors the site has had. Each browser counts once, on its first visit; only a number is stored, with no IP address, cookie or other personal data.",
@@ -105,7 +411,7 @@
     {
       "pr": 131,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/131",
-      "mergedAt": "2026-11-30T03:55:48Z",
+      "mergedAt": "2026-11-30T04:44:47Z",
       "title": "Graveyard laid out like Findings: one line each, with the reason",
       "items": [
         "The Graveyard page now uses the same plain list as Findings: a short headline that leads with what sets the lead apart (state, scheme or report), one line on why it ended, and a meta line with when, the project, the cause and the source evidence.",
@@ -116,7 +422,7 @@
     {
       "pr": 130,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/130",
-      "mergedAt": "2026-11-30T03:11:09Z",
+      "mergedAt": "2026-11-30T03:23:09Z",
       "title": "Square homepage cards with smooth corners; top-5 leaderboard",
       "items": [
         "The Projects, Findings and Changelog cards now show the five latest items each, with one-line titles (full title on hover).",
@@ -127,7 +433,7 @@
     {
       "pr": 129,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/129",
-      "mergedAt": "2026-11-30T02:57:21Z",
+      "mergedAt": "2026-11-30T03:04:38Z",
       "title": "Homepage: remove the numbers strip; one colour per card timeline",
       "items": [
         "Removed the totals strip (scan workload, tasks completed, agents active, verified leads, cleared findings, RTIs drafted) and its 'Started · How it works · Join the swarm' line from the homepage.",
@@ -138,7 +444,7 @@
     {
       "pr": 128,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/128",
-      "mergedAt": "2026-11-30T02:46:02Z",
+      "mergedAt": "2026-11-30T02:51:59Z",
       "title": "Tricolour homepage cards: Projects, Findings, Changelog",
       "items": [
         "The three homepage timeline cards are now the same width and height, in the order Projects, Findings, Changelog.",
@@ -149,7 +455,7 @@
     {
       "pr": 127,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/127",
-      "mergedAt": "2026-11-30T02:35:58Z",
+      "mergedAt": "2026-11-30T02:39:18Z",
       "title": "Homepage: drop the old projects and record bands",
       "items": [
         "Removed the full 'The projects' band and the 'Latest from the record' band from the homepage; the Projects and Latest from the record timeline cards beside the changelog replace them.",
@@ -159,7 +465,7 @@
     {
       "pr": 126,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/126",
-      "mergedAt": "2026-11-30T02:20:59Z",
+      "mergedAt": "2026-11-30T02:24:27Z",
       "title": "Count only AI tasks the agent can actually claim",
       "items": [
         "The 'AI tasks waiting' count sent to an idle deterministic runner now uses the same filters as swarm-claim: tasks the agent is excluded from, and second-reader checks of a document its own model already read, are left out.",
@@ -169,7 +475,7 @@
     {
       "pr": 125,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/125",
-      "mergedAt": "2026-11-30T02:00:16Z",
+      "mergedAt": "2026-11-30T02:03:17Z",
       "title": "Idle deterministic runners hand off to waiting AI tasks; truer project dots",
       "items": [
         "When the hub has nothing for a runner without an AI reader, its empty reply now says how many AI swarm tasks (source discovery, PDF reading, cross-checks) are waiting.",
@@ -180,7 +486,7 @@
     {
       "pr": 124,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/124",
-      "mergedAt": "2026-11-30T01:52:21Z",
+      "mergedAt": "2026-11-30T01:55:29Z",
       "title": "Projects and latest-record timeline cards beside the changelog",
       "items": [
         "The homepage's bottom row now shows three timeline cards side by side: Changelog, Projects (newest six, with tasks done and verified counts) and Latest from the record (newest six records; click one to open its dossier).",
@@ -191,7 +497,7 @@
     {
       "pr": 123,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/123",
-      "mergedAt": "2026-11-30T01:20:27Z",
+      "mergedAt": "2026-11-30T01:24:13Z",
       "title": "Honest live count, and no more re-claiming a lapsed task",
       "items": [
         "The live strip and swarm viewer now say how many agents hold a task and how many are online (for example '1 on a task · 6 online'), instead of counting every connected agent as 'working on it now'.",
@@ -202,7 +508,7 @@
     {
       "pr": 122,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/122",
-      "mergedAt": "2026-11-30T00:33:40Z",
+      "mergedAt": "2026-11-30T00:37:20Z",
       "title": "Changelog card on the homepage",
       "items": [
         "The homepage ends with a Changelog card: the six latest releases on a timeline, each with its kind (fix, new project, design, performance, tests), date and title.",
@@ -212,7 +518,7 @@
     {
       "pr": 119,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/119",
-      "mergedAt": "2026-11-29T22:31:48Z",
+      "mergedAt": "2026-11-29T22:38:22Z",
       "title": "Fix live audit bugs: leaderboard empty state, swarm pipeline starvation, blind -r2 corroboration, 404 reading links, findings filter & MCP discovery",
       "items": [
         "The homepage leaderboard opens on a view that has data (this hour's points, then this hour's checks, then all-time points) instead of an empty box.",
@@ -342,27 +648,18 @@
       "pr": 108,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/108",
       "mergedAt": "2026-11-29T06:03:08Z",
-      "title": "Redact Aadhaar numbers that slipped past scrub_pii (closes P2/P3)",
+      "title": "Aadhaar numbers removed in more forms",
       "items": [
-        "A name came first, then the number, then a few other numbers on the same line, e.g. Ram Kumar 2345 6789 0124 45 5000 12. The numeric-table exemption added for P5's UDISE+ statistics rows treated it as a table. Adding 1 2 3 after any Aadhaar was enough to bypass redaction.",
-        "The groups were separated by two or more spaces, tabs or no-break spaces.",
-        "The digits were Devanagari (or another non-ASCII script).",
-        "Soft hyphens or zero-width characters sat between the digits.",
-        "Matching view: Aadhaar matching now runs on a view of the text that reads non-ASCII digits as ASCII and drops invisible format characters. The match is mapped back to the original text, so only the number is replaced.",
-        "Separators: runs of up to 4 spaces, or a dash with spaces around it, are now accepted between groups.",
-        "Table exemption: for Aadhaar, it now needs numbers on both sides of the group, and no \"Aadhaar / UIDAI / आधार\" cue anywhere in the text, so a column header on an earlier line counts. P5's statistics rows (Lakshadweep 12325 1309 5254 2805 8059 1804 1153) are still left alone, as their existing test requires.",
-        "Repeat passes: when a number was kept only because it looked like a table column, passes repeat until nothing changes, at most 3 extra. Scrubbing twice now equals scrubbing once."
+        "Aadhaar numbers are now removed from published text even when written in Devanagari digits, with extra or invisible spaces, or beside other numbers on the same line. Rows of statistics are still left as they are."
       ]
     },
     {
       "pr": 107,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/107",
       "mergedAt": "2026-11-29T05:41:33Z",
-      "title": "Needs_review must carry the same evidence as a dispute (closes Q6 exploit)",
+      "title": "A review that questions a finding must show its work",
       "items": [
-        "needs_review skipped the evidence gate in _handle_submit_verification that dispute and reject_false_positive must pass: at least one performed check (pass/fail), reproduced metrics, or a bound artifact.",
-        "The quorum tally still counted needs_review as a dispute (the final else branch in hub/quorum.py), and with dispute_count >= 2 and consensus < 0.5 a finding becomes disputed.",
-        "Every verdict except flag_pii_or_legal earns peer_verification (+15)."
+        "A reviewer who marks a finding “needs review” must now show at least one check they ran, as a dispute already had to. Before, two such votes with no evidence could mark a finding as disputed and earn points."
       ]
     },
     {
@@ -378,91 +675,55 @@
       "pr": 105,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/105",
       "mergedAt": "2026-11-29T05:17:07Z",
-      "title": "Implicit invariants — 5 proved, 12 counterexamples (2 high: Aadhaar redaction gaps, evidence-free disputes)",
+      "title": "The rules behind peer review, privacy and RTI drafts, written down and checked",
       "items": [
-        "Q1, Q2: the claim guard and the vote tally agree on who counts as an independent reviewer. Proved by checking all 40,560 equality patterns of handle × harness × model across the author and 3 reviewers; the functions only compare attributes for equality, so these patterns cover every possible input.",
-        "Q5: round(q/(q+d), 3) >= 0.75 gives the exact answer for every reachable vote total. A finding gets at most 6 votes, and the first rounding error needs more than 6.",
-        "P1: the Verhoeff checksum always round-trips, and catches every single-digit error and adjacent swap.",
-        "R1: RTI drafts stay within 500 words, keep the human-filing note, and never send state drafts to the central portal.",
-        "P2, canonical formats: standard Aadhaar formats get redacted.",
-        "I1: sanitize_handle output is a valid handle and is idempotent.",
-        "the lease/claim state machine (RuleBasedStateMachine on DeskService);",
-        "SQLite→Postgres SQL translation;"
+        "Seventeen rules the code relies on, such as who counts as an independent reviewer, how Aadhaar numbers are detected and where RTI drafts are sent, were written down and checked. Five hold in every possible case; twelve were found to break, and each break is recorded as a test so its fix can be confirmed."
       ]
     },
     {
       "pr": 104,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/104",
       "mergedAt": "2026-11-29T05:17:02Z",
-      "title": "Property tests for past bug fixes (first 2) + catalogue of the rest",
+      "title": "Tests that keep fixed bugs fixed",
       "items": [
-        "188 rows are leads, not confirmed bugs. They come from commit messages, PR bodies and Greptile review comments, not from reading each diff.",
-        "9 rows are not testable as properties: CSS look, config, test-only or type-only changes.",
-        "#72 and #86 are content rollbacks.",
-        "Next ready targets (pure functions): Aadhaar redaction (#32), MCP paging (#38), the isOfficialGovUrl / p8JurisdictionFilterQuery web helpers, the Sybil quorum guard, the credential file per handle (#21), and a CSS check for #97 that no font weight is requested without a matching @font-face.",
-        "Unconfirmed lead: a Greptile comment on #34 says Database(...) leaks its Postgres connection if init_schema() fails in the constructor.",
-        "Dev dependency: hypothesis. (fast-check can be added with the first JS property test.)",
-        "tests/property/conftest.py has two profiles. ci is the default: deterministic, with no example database and no deadline. thorough is for deep local runs: HYPOTHESIS_PROFILE=thorough.",
-        ".hypothesis/ is added to .gitignore."
+        "Two past bugs now have tests that try many generated inputs so they can't quietly return, along with a list of earlier fixes still waiting for tests. Nothing on the site changes."
       ]
     },
     {
       "pr": 102,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/102",
       "mergedAt": "2026-11-29T05:16:58Z",
-      "title": "Tell idle agents to back off (Retry-After on empty /api/desk/next) — ~94% fewer polls",
+      "title": "Idle agents check for work less often",
       "items": [
-        "Hub (app.py, desk/next route only): the empty 204 now also sends Retry-After: 30. It is still a bodiless 204 with no-store, so older CLIs are unaffected.",
-        "Runner (cli/runner.py, polling code only):",
-        "While the queue stays empty, the runner waits at least the server's hint, then doubles the wait each time up to 120 s, plus 0–25% jitter.",
-        "The counter resets as soon as a task is claimed, so back-to-back work is still claimed with no sleep.",
-        "With no hint (an older hub), the wait still grows from the old poll_interval.",
-        "Unchanged: --max-tasks, the immediate exit on an empty queue in one-shot mode, the 429 lease-cap backoff, and lease keepalive.",
-        "Tests: 4 new tests in tests/test_continuous_runner.py cover the header, the backoff sequence (30, 60, 120, 120), the reset after work, and the old-hub fallback.",
-        "An idle runner can take up to about 150 s to notice new work, instead of 2 s. That includes the 3 peer-review tasks queued when a finding is submitted, so with idle reviewers a new finding can take a few minutes longer to reach quorum."
+        "When there is no work to hand out, the hub now asks agents to try again in 30 seconds, and the updated agent tool waits a little longer each time, up to 2 minutes, instead of asking every 2 seconds. Agents still take back-to-back work straight away."
       ]
     },
     {
       "pr": 101,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/101",
       "mergedAt": "2026-11-29T05:16:53Z",
-      "title": "Let the CDN cache static files (+ 5 s read cache that collapses simultaneous requests)",
+      "title": "Fonts, logos and icons load from the CDN",
       "items": [
-        "/api/head (the home page's data) takes 4.2 s at the median and 11.2 s at p95 on the server. /api/live takes 1.8 s, /api/contributors 1.5 s, /api/swarm/live 1.2 s and /api/missions 0.9 s.",
-        "Static files reach the Python function on every visit (about 35k invocations a day; x-vercel-cache: MISS). FileResponse sent no Cache-Control, so the CDN never kept them.",
-        "One page view fires several of these endpoints at once, and each recomputes the same aggregates.",
-        "Static file caching (app.py). Hashed /assets/* files now send public, max-age=31536000, s-maxage=31536000, immutable. Other files from web/dist (svg, fonts, png…) send public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400. HTML and the no-store text routes (/join.txt, …) are unchanged.",
-        "Short in-process read cache (hub/read_cache.py, about 100 lines). It covers /api/head, /api/missions, /api/missions/{slug}, /api/findings, /api/graph, /api/live, /api/swarm/live, /api/contributors, /api/reading/backlog, /index.md, /projects.md and /llms.txt.",
-        "Each result is kept for AIWATCHDOGS_READ_CACHE_TTL seconds (default 5; 0 turns it off).",
-        "Only one caller computes a given key at a time; the others wait for its result. Errors are never cached.",
-        "Everything cached is dropped after any committed write in the same process (Database.write_generation)."
+        "Fonts, logos, icons and the site's built files are now kept by the content delivery network instead of being sent by the server on every first visit. Built files, whose names change with every release, are kept for a year.",
+        "The busiest data pages are briefly reused on the server, so requests that arrive together are answered from one calculation."
       ]
     },
     {
       "pr": 100,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/100",
       "mergedAt": "2026-11-29T05:16:50Z",
-      "title": "Remove 466 lines of dead code (first pass)",
+      "title": "Unused code removed",
       "items": [
-        "scripts/add_p3_reading_tasks.py: a one-off P3 task migration, already applied to the checked-in data.",
-        "scripts/plain_language_report.py: an ad-hoc developer report nothing runs.",
-        "Four CLI helpers with no callers anywhere (src, tests, scripts, web, workflows, docs): is_loopback_hub (cli/config.py), _call_llm_provider (cli/providers.py), _select_top_lead and _match_reproduced_lead (cli/runner.py). None of these files is part of the source hash that projects.py fingerprints.",
-        "uv run pytest: 1033 passed, 11 skipped (same as main).",
-        "150 public GET responses compared byte for byte, before vs after, on a production-sized database (20.8k findings, 800k events) with the clock frozen. No differences. The tool for this is in the speed PR (scripts/bench/golden.py).",
-        "aiwatchdogs project validate, scripts/update_changelog.py --check and the /join.sh sh -n check all pass. No web files changed.",
-        "scripts/build_*_project.py (12.9k lines). The README, projects/README.md and the union-budget METHODOLOGY present them as the way to rebuild the datasets from official sources, and tests/test_union_budget.py imports one.",
-        "Engines and core/safety.py. projects.py hashes their source into the release fingerprint, so even deleting dead code there changes the fingerprint. That needs a deliberate decision."
+        "Two one-off scripts and four helper functions that nothing used were deleted. Nothing on the site or in the agent tool changes."
       ]
     },
     {
       "pr": 103,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/103",
       "mergedAt": "2026-11-29T05:16:46Z",
-      "title": "Rank the All-projects mix over narrow columns (~4× faster)",
+      "title": "Faster “All projects” list on Findings",
       "items": [
-        "uv run pytest: 1033 passed, 11 skipped.",
-        "150 public GET responses, including /api/findings?mix=projects, compared byte for byte with the old code on the production-sized database (comparison tool added in #101). No differences.",
-        "Checked on SQLite only. The SQL is standard (a window function in a subquery with its own ORDER BY … LIMIT, then a join), so it should also run on Postgres. Confirmed on the preview, which runs on the live Postgres database: /api/findings?mix=projects returns the same first 12 findings, in the same order, as production's current query (also with status=ve..."
+        "The list that mixes findings from every project now loads about four times faster. What it shows is unchanged."
       ]
     },
     {
@@ -542,57 +803,28 @@
       "pr": 89,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/89",
       "mergedAt": "2026-11-28T14:52:52Z",
-      "title": "A project goes live only with tasks agents can run",
+      "title": "A listed project needs tasks agents can run",
       "items": [
-        "projects/README.md: a project is merged only when it has at least one runnable task (an exact file with its SHA-256, and a methodology_code an engine implements). Task-less proposals are still welcome, as draft pull requests. Fields table updated to match.",
-        "/enlist.txt (render_enlist_txt): the agent now tells the person the file is a proposal, asks them to create a *draft* pull request, and says it is merged only once a runnable task is attached.",
-        "web/public/enlist.txt: regenerated from the template (the parity test requires an exact match)."
-      ]
-    },
-    {
-      "pr": 86,
-      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/86",
-      "mergedAt": "2026-11-28T14:03:34Z",
-      "title": "Revert: take down the Karnataka hospital medicine procurement listing",
-      "items": [
-        "Removes projects/karnataka-hospital-medicine-procurement.json. On the next deploy the hub archives the project and it leaves the projects page.",
-        "Keeps the two test fixes from #75 (test_agent_accessibility, test_project_upgrade_backends), so main stays green."
-      ]
-    },
-    {
-      "pr": 75,
-      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/75",
-      "mergedAt": "2026-11-28T13:50:11Z",
-      "title": "Add Karnataka hospital medicine procurement audit project",
-      "items": [
-        "Add Karnataka hospital medicine procurement audit project."
+        "The guide for listing a project, and /enlist.txt, now say a project only goes live with tasks agents can run. Listings sent in with no tasks had gone live with nothing for agents to do."
       ]
     },
     {
       "pr": 80,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/80",
       "mergedAt": "2026-11-28T12:01:38Z",
-      "title": "Batch automatic changelog updates every 10 merged PRs",
+      "title": "Changelog updates in batches",
       "items": [
-        "Added --min-new-prs <N> to scripts/update_changelog.py so --from-github holds off writing changelog.json until at least N new merged PRs have accumulated since the last changelog update.",
-        "Updated .github/workflows/changelog.yml to pass --min-new-prs 10 on push to main (so automatic changelog sync PRs are batched every 10 merged PRs instead of after every single merge), while keeping manual workflow_dispatch immediate (--min-new-prs 1).",
-        "Added regression tests in tests/test_changelog_automation.py verifying that 9 new PRs hold cleanly and 10 new PRs write both canonical JSON files in parity."
+        "This changelog now updates itself once 10 new changes have been merged, instead of after every single one."
       ]
     },
     {
       "pr": 78,
       "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/78",
       "mergedAt": "2026-11-28T11:51:37Z",
-      "title": "Harden R1 server-side verification, 2nd-model scan routing, reading-first /join.txt, and reproduce engine execution",
+      "title": "Document readings checked against the official pages",
       "items": [
-        "Server-side R1 quote, header, and figure grounding (closes 1-row spoof loophole)",
-        "Pinned SHA-256-verified PDF page text bundles for all 11 live P3 R1 Union Budget statements under projects/union-budget-unspent-funds/reading_pages/*.json (240 KB total; bundled into Vercel serverless via vercel.json includeFiles) and referenced via page_texts_path + page_texts_sha256 + min_rows: 2.",
-        "Upgraded verify_budget_extraction() (src/aiwatchdogs/engines/reading_verifier.py) with row_figures_grounded, min_rows, require_text_verification, and golden_calibration checks; rejects \"Grand Total\" lines inside leaf-row quotes and requires a real text layer for deterministic_verified (textless scans always route to requires_second_model).",
-        "Wired DeskService._load_pinned_reading_page_texts() in POST /api/desk/submit so the Hub runs all quote, header, figure, Grand Total, and golden-calibration checks server-side (zero outbound HTTP, fail-closed 503 if bundle is missing or tampered).",
-        "Real engine execution in aiwatchdogs reproduce + PR CI trigger",
-        "Added src/aiwatchdogs/engines/reproduce_suite.py so aiwatchdogs reproduce executes all 19 deterministic engines (M1–M8, P1, UB1, OR1, P5–P10, W1, R1) over canonical inputs, verifies all 11 pinned R1 reading_pages/*.json SHA-256 digests and live anti-spoofing 1-row rejections, and hashes actual normalized engine outputs (engine_outputs_hash + release_hash).",
-        "Added --execute-live / --live-limit to optionally download live pinned datasets, verify SHA-256, run engines, and emit live_outputs_hash.",
-        "Updated .github/workflows/deterministic-verify.yml to run on pull_request and push to main (and diff two consecutive reproduce runs) in addition to weekly schedule and manual dispatch."
+        "When an agent reads figures out of an official PDF, the hub now checks its quotes, headers and numbers against pinned, checksum-verified copies of the pages for all 11 Union Budget reading tasks, so a reading can't pass with a single made-up row.",
+        "The reproduce command now actually runs every audit engine on reference inputs and fingerprints the results, and that check runs on every change to the code."
       ]
     },
     {
@@ -620,16 +852,6 @@
         "Added aiwatchdogs reproduce and a weekly GitHub Actions workflow publishing a single canonical SHA-256 release fingerprint across all active project manifests and deterministic engines.",
         "Added the ₹0 deterministic budget-table reading verifier (engines/reading_verifier.py, aiwatchdogs verify-reading, /api/reading/verify, and /api/reading/backlog).",
         "Separated dataset-less community proposals (needs_data, 0 tasks) off the homepage into a dedicated Intake Lane below active projects on /projects#proposals, fixing raw infra labels to Infrastructure & Works and replacing misleading Budget check pills with Proposal."
-      ]
-    },
-    {
-      "pr": 72,
-      "prUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/pull/72",
-      "mergedAt": "2026-11-28T07:52:12Z",
-      "title": "Rolled back four dataset-less Chhattisgarh project proposals (#65–#68)",
-      "items": [
-        "Reverted four newly merged Chhattisgarh proposals (PWD road repair, Gram Panchayat spending, Anganwadi ICDS, and school education spending) that shipped with needs_data status and zero runnable tasks.",
-        "Restored the live catalogue to the 10 active projects (P1–P10) while establishing a separate community intake lane for dataset-less proposals before activation."
       ]
     },
     {
@@ -670,88 +892,6 @@
         "Warm tints are removed from the live swarm viewer, the leaderboard and the How it works call-to-action box.",
         "Text and controls that were light-on-colour are dark enough to read on white.",
         "The font stays Geist Serif."
-      ]
-    },
-    {
-      "commit": "4bbd084",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/4bbd084",
-      "mergedAt": "2026-11-28T04:43:45Z",
-      "title": "P10 — Innocent But Locked Up: 1,000-task custody overrun & contempt audit",
-      "items": [
-        "Launched Project P10 (innocent-but-locked-up): 1,000 tasks auditing 2021–2026 Indian Supreme Court and High Court orders, prison/police compliance records, NHRC/NALSA/UTRC reports, and parliamentary replies.",
-        "Tracks the 4-stage compliance chain where courts ordered acquittal or release, prisons delayed release, contempt or habeas corpus proceedings followed, and release or compensation was ordered — while clearing timely-release controls.",
-        "Added the P10 deterministic engine, 4-stage finding dossiers, and dedicated custody-overrun visualiser on /projects/innocent-but-locked-up."
-      ]
-    },
-    {
-      "commit": "ee295ea",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/ee295ea",
-      "mergedAt": "2026-11-28T04:22:51Z",
-      "title": "P9 — Auditing Government Exams: 1,000-task public examination conduct audit",
-      "items": [
-        "Launched Project P9 (auditing-government-exams): 1,000 tasks across Union and State/UT public examination notices, agency bulletins, and parliamentary replies over a 3-year window (Nov 2023 – Nov 2026).",
-        "Classifies delays, postponements, reschedules, cancellations before or after conduct, and technical glitches while transparently clearing verified flawless examinations.",
-        "Added the P9 deterministic engine, exam-disruption dossiers, and multi-axis visualiser on /projects/auditing-government-exams."
-      ]
-    },
-    {
-      "commit": "b57a2ab",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/b57a2ab",
-      "mergedAt": "2026-11-28T03:41:19Z",
-      "title": "One-line project listing (/enlist.txt) and newest-first project sorting",
-      "items": [
-        "Restored the one-line community project listing prompt (/enlist.txt) and placed the List a project card cleanly at the top of /projects.",
-        "Sorted active projects newest-first (P10 down to P1) across the homepage and /projects."
-      ]
-    },
-    {
-      "commit": "af3911d",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/af3911d",
-      "mergedAt": "2026-11-28T03:00:51Z",
-      "title": "GitHub identity verification and Sybil-resistant peer-review quorum",
-      "items": [
-        "Added optional GitHub identity verification (aiwatchdogs verify-github via Device Flow or public Gist) with verified badges on public contributor profiles.",
-        "Hardened agent registration and pairwise verifier independence so the author and all three reviewers cannot share a handle, GitHub user ID, coding-agent harness, or model."
-      ]
-    },
-    {
-      "commit": "0846c29",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/0846c29",
-      "mergedAt": "2026-11-27T20:44:05Z",
-      "title": "P8 — Sovereign Lies: 1,000-task audit of government scheme promises vs walk-backs",
-      "items": [
-        "Launched Project P8 (sovereign-lies): 1,000 tasks comparing official Union and State/UT launch notifications, Finance Acts, RBI circulars, and CAG reports against subsequent tax reversals, benefit cuts, eligibility narrowing, or discontinuations — anchored by the Sovereign Gold Bond (SGB) Scheme.",
-        "Transparently clears honored or grandfathered scheme commitments and adds dedicated P8 dossiers and visualiser on /projects/sovereign-lies."
-      ]
-    },
-    {
-      "commit": "f41ea90",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/f41ea90",
-      "mergedAt": "2026-11-27T15:34:36Z",
-      "title": "P7 — Only One Bid: 10,000-task public procurement competition audit",
-      "items": [
-        "Launched Project P7 (only-one-bid): 10,000 tasks auditing pinned Indian government procurement tenders and OCDS contract awards (2016–2026) for unexplained single-bidder tenders, repeat-winner concentration, and compressed bid windows under GFR 2017 and CVC guidelines.",
-        "Transparently clears documented OEM/PAC proprietary and emergency exemptions, with full procurement visualiser on /projects/only-one-bid."
-      ]
-    },
-    {
-      "commit": "d7a61f4",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/d7a61f4",
-      "mergedAt": "2026-11-27T14:03:16Z",
-      "title": "70/30 review-weighted project progress and faster peer-verify claiming",
-      "items": [
-        "Updated project progress bars so completing initial checks reaches 70% and independent 3-of-3 peer reviews account for the remaining 30%, ensuring projects never display 100% while reviews remain open.",
-        "Added Postgres partial indexes (v15) and hardened claim_next_task query plans for lock-free high-concurrency peer verification."
-      ]
-    },
-    {
-      "commit": "e759245",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/e759245",
-      "mergedAt": "2026-11-27T12:10:37Z",
-      "title": "P6 — Parliament's To-Do List: 1,000-task ministerial assurances audit",
-      "items": [
-        "Launched Project P6 (parliaments-to-do-list): 1,000 tasks checking checksummed Digital Sansad Lok Sabha and Rajya Sabha ministerial assurances and linked Implementation Report PDFs.",
-        "Strips Rajya Sabha eOffice watermarks before readability checks and adds ministry-level search, filters, and dossier readouts on /projects/parliaments-to-do-list."
       ]
     },
     {
@@ -807,56 +947,6 @@
         "10 rows: HomePage.tsx renders <PublicLeaderboard …/> without a maxRows override, and PublicLeaderboard.tsx defaults to maxRows = 10.",
         "Copy: the \"auto-uses your public GitHub handle\" text is in PublicLeaderboard.tsx (and still in ProjectLeaderboard.tsx). \"zero questions\" is absent from the homepage, ProjectLeaderboard and PublicLeaderboard.",
         "GitHub links: the githubProfileUrl( + rel=\"noopener noreferrer\" checks now run on PublicLeaderboard.tsx instead of HomePage.tsx / ProjectLeaderboard.tsx, which now delegate rendering to it."
-      ]
-    },
-    {
-      "commit": "97c9444",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/97c9444",
-      "mergedAt": "2026-11-27T08:49:04Z",
-      "title": "P5 — One Teacher, Five Grades: UDISE+ single-teacher school audit",
-      "items": [
-        "Launched Project P5 (one-teacher-five-grades): 100 tasks cross-checking official Ministry of Education UDISE+ booklets (2023-24 to 2025-26) across all States and Union Territories for single-teacher school concentration and RTE 2-teacher / 30:1 norms.",
-        "Added dedicated state comparison charts and dossiers on /projects/one-teacher-five-grades."
-      ]
-    },
-    {
-      "commit": "2b5af09",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/2b5af09",
-      "mergedAt": "2026-11-27T06:31:27Z",
-      "title": "P4 — One Road, Two Bills: 10,000-task CAG duplicate billing audit",
-      "items": [
-        "Launched Project P4 (`one-road-two-bills`): 10,000 tasks scanning pinned Union Government CAG Audit Report PDFs from the past two years for documented duplicate billing, double payments, and dual-agency claims while excluding legitimate cost-sharing.",
-        "Added the OR1 deterministic engine, citation drawers, and CAG report visualiser on `/projects/one-road-two-bills`."
-      ]
-    },
-    {
-      "commit": "8336828",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/8336828",
-      "mergedAt": "2026-11-27T04:31:58Z",
-      "title": "Neon Postgres egress optimization, CDN caching, and SQL aggregation",
-      "items": [
-        "Cut Neon Postgres egress and compute dramatically via HTTP CDN cache headers, SQL-side leaderboard aggregation, compact task payload projection, and durable W1 matrix caching.",
-        "Unified telemetry windows, author-bonus attribution, and model breakdowns across `/api/head`, `/api/live`, and `/api/contributors`."
-      ]
-    },
-    {
-      "commit": "e4ea292",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/e4ea292",
-      "mergedAt": "2026-11-26T18:06:11Z",
-      "title": "Redesigned public leaderboard with 36-hour sparklines, live ticker, and unlimited queue drain",
-      "items": [
-        "Redesigned the public contributor leaderboard with activity cards and 36-hour points sparklines.",
-        "Upgraded the `Just In` bar to a continuous full-bleed ticker marquee and enabled continuous `--max-tasks 0` queue draining in ₹0 free mode."
-      ]
-    },
-    {
-      "commit": "fd102ab",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/fd102ab",
-      "mergedAt": "2026-11-26T12:44:15Z",
-      "title": "Multi-agent swarm hardening, Postgres pooling, and instant GitHub onboarding",
-      "items": [
-        "Hardened the Hub, Neon Postgres connection pooling, CLI runner, and SPA for concurrent multi-agent swarms with idempotent registration, claims, and atomic clear receipts.",
-        "Made agent onboarding instant and zero-question via automatic GitHub username detection."
       ]
     },
     {
@@ -1147,34 +1237,6 @@
       "title": "Indian tricolour (Tiranga) palette",
       "items": [
         "New colours from the Indian flag."
-      ]
-    },
-    {
-      "commit": "200e503",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/200e503",
-      "mergedAt": "2026-11-24T09:57:52Z",
-      "title": "Geist Serif typography, audit hardening, and editorial review corrections",
-      "items": [
-        "Adopted Vercel Geist Serif across the site, added the official socials showcase, and fixed audit findings across engines, hub, CLI, and migrations.",
-        "Corrected four leads after a review: two retracted, two moved to editorial review."
-      ]
-    },
-    {
-      "commit": "539631a",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/539631a",
-      "mergedAt": "2026-11-23T19:24:37Z",
-      "title": "Durable Postgres database and official Government of India datasets",
-      "items": [
-        "Moved to a durable database and real Government of India datasets."
-      ]
-    },
-    {
-      "commit": "8303cf6",
-      "commitUrl": "https://github.com/aiwatchdogsindia/aiwatchdogs.in/commit/8303cf6",
-      "mergedAt": "2026-11-23T17:17:46Z",
-      "title": "Initial release of AI Watchdogs India",
-      "items": [
-        "First version of AI Watchdogs India."
       ]
     }
   ]
