@@ -24,6 +24,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -170,6 +171,63 @@ def _clean_text(raw: str | None) -> str:
     text = _WS_RE.sub(" ", text).strip()
     scrubbed, _ = scrub_pii(text)
     return scrubbed[:MAX_TITLE_CHARS].strip()
+
+
+# /releases lists English titles only. PIB in particular serves many notes in Hindi (and other Indian
+# languages); those are dropped when a feed is read, so they are never stored, listed, alerted on or turned
+# into tasks. Rows stored before this rule are marked NON_ENGLISH_STATUS by migration v25.
+NON_ENGLISH_STATUS = "non_english"
+
+
+def is_english_title(title: str) -> bool:
+    """True when a title is written mainly in Latin script.
+
+    Counts Latin letters against letters and combining marks from every other script (Devanagari, Tamil,
+    Bengali, Gurmukhi, ...). A mostly English title that quotes a scheme name in Hindi, such as
+    "Launch of the PM-KISAN (पीएम-किसान) portal for farmers", stays; a Hindi or Tamil headline with an
+    English acronym in it does not.
+    """
+    latin = other = 0
+    for ch in title or "":
+        code = ord(ch)
+        if code < 0x0250:
+            if ch.isalpha():
+                latin += 1
+        elif unicodedata.category(ch)[0] in ("L", "M"):
+            other += 1
+    return other * 4 < latin or other == 0
+
+
+def hide_non_english_releases(conn: Any) -> dict[str, int]:
+    """Mark stored non-English releases hidden and withdraw their audit tasks nobody has claimed yet.
+
+    Tasks already claimed or finished are left alone (work in flight is never thrown away).
+    """
+    rows = conn.execute(
+        "SELECT id, title, task_id FROM release_items WHERE status != ?", (NON_ENGLISH_STATUS,)
+    ).fetchall()
+    hidden = withdrawn = 0
+    for row in rows:
+        if is_english_title(str(row["title"] or "")):
+            continue
+        conn.execute("UPDATE release_items SET status = ? WHERE id = ?", (NON_ENGLISH_STATUS, row["id"]))
+        hidden += 1
+        task_id = row["task_id"]
+        if task_id:
+            cur = conn.execute(
+                "DELETE FROM tasks WHERE id = ? AND status = 'queued' AND claimed_by_handle IS NULL", (task_id,)
+            )
+            withdrawn += max(0, int(getattr(cur, "rowcount", 0) or 0))
+    if withdrawn:
+        mission = conn.execute("SELECT id FROM missions WHERE slug = ?", (RELEASES_PROJECT_SLUG,)).fetchone()
+        if mission is not None:
+            cnt = conn.execute(
+                "SELECT COUNT(*) AS c FROM tasks WHERE mission_id = ? AND task_type != 'peer_verify' "
+                "AND status != 'retired'",
+                (mission["id"],),
+            ).fetchone()
+            conn.execute("UPDATE missions SET total_tasks = ? WHERE id = ?", (int(cnt["c"]), mission["id"]))
+    return {"hidden": hidden, "tasks_withdrawn": withdrawn}
 
 
 def _host_ok(url: str, hosts: frozenset[str]) -> bool:
@@ -339,7 +397,8 @@ def scan_feed(feed: ReleaseFeed, client: Any) -> FeedResult:
         return FeedResult(feed.id, skipped=True, error=f"not configured (set {feed.requires_env})")
     try:
         body = fetch_feed(feed, client)
-        return FeedResult(feed.id, items=PARSERS[feed.kind](body, feed))
+        items = [i for i in PARSERS[feed.kind](body, feed) if is_english_title(i.title)]
+        return FeedResult(feed.id, items=items)
     except Exception as exc:  # one broken feed must never stop the others
         return FeedResult(feed.id, error=_redact(f"{type(exc).__name__}: {exc}"))
 
@@ -712,15 +771,15 @@ def list_releases(
 ) -> dict[str, Any]:
     eff_limit = max(1, min(int(limit), 200))
     eff_offset = max(0, min(int(offset), 50_000))
-    clauses: list[str] = []
-    params: list[Any] = []
+    clauses: list[str] = ["status != ?"]
+    params: list[Any] = [NON_ENGLISH_STATUS]
     if category and category in RELEASE_CATEGORIES:
         clauses.append("category = ?")
         params.append(category)
     if feed_id and feed_id in FEEDS_BY_ID:
         clauses.append("feed_id = ?")
         params.append(feed_id)
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where = f"WHERE {' AND '.join(clauses)}"
     with db.read() as conn:
         total = int(conn.execute(f"SELECT COUNT(*) AS n FROM release_items {where}", tuple(params)).fetchone()["n"])
         rows = conn.execute(
@@ -729,7 +788,10 @@ def list_releases(
             "LIMIT ? OFFSET ?",
             (*params, eff_limit, eff_offset),
         ).fetchall()
-        counts = conn.execute("SELECT category, COUNT(*) AS n FROM release_items GROUP BY category").fetchall()
+        counts = conn.execute(
+            "SELECT category, COUNT(*) AS n FROM release_items WHERE status != ? GROUP BY category",
+            (NON_ENGLISH_STATUS,),
+        ).fetchall()
     return {
         "items": [dict(r) for r in rows],
         "total": total,

@@ -364,7 +364,26 @@ def finding_voter_key(voter_id: str) -> str:
         or _VOTE_SALT_FALLBACK
     )
     return hmac.new(salt.encode("utf-8"), voter_id.encode("utf-8"), hashlib.sha256).hexdigest()
+# Release reasons meaning "this worker cannot do this task": the task goes back to the queue with the usual
+# retry budget, but is never offered to the releasing handle again.
+TASK_SKIP_REASONS_EXCLUDE_RELEASER = frozenset(
+    {
+        "content_not_found",
+        "unreadable_source",
+        "unevaluable_source",
+        "digest_mismatch",
+        "source_http_forbidden",
+        "source_403",  # older CLIs (read-claim / swarm-claim before this change)
+    }
+)
 _IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _seconds_since_ist_midnight(now: datetime) -> float:
+    """Seconds elapsed since the start of the current India Standard Time calendar day."""
+    local = now.astimezone(_IST)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return (local - midnight).total_seconds()
 
 
 def _ist_to_utc_str(dt: datetime) -> str:
@@ -1206,6 +1225,8 @@ class DeskService:
         score_1h = int(tel["score_1h"]) if "score_1h" in tel else hr_score
         checks_10m = int(tel.get("checks_10m", 0) or 0)
         checks_1h = int(tel.get("checks_1h", 0) or 0)
+        score_today = int(tel.get("score_today", 0) or 0)
+        checks_today = int(tel.get("checks_today", 0) or 0)
         raw_pts_36h = tel.get("hourly_points_36h")
         raw_chk_36h = tel.get("hourly_checks_36h")
         hourly_points_36h = (
@@ -1253,6 +1274,8 @@ class DeskService:
             "score_1h": score_1h,
             "checks_10m": checks_10m,
             "checks_1h": checks_1h,
+            "score_today": score_today,
+            "checks_today": checks_today,
             "checks_total": tasks_completed,
             "hourly_points_36h": hourly_points_36h,
             "hourly_checks_36h": hourly_checks_36h,
@@ -1820,9 +1843,13 @@ class DeskService:
         *,
         handle: str | None = None,
     ) -> dict[str, dict[str, Any]]:
-        """Batch-fetch 10m / 1h sliding windows and 36-hour per-hour sparklines in 2 queries."""
+        """Batch-fetch 10m / 1h / today windows and 36-hour per-hour sparklines in 2 queries.
+
+        "Today" is the calendar day in India (IST, UTC+05:30), so it resets at midnight IST.
+        """
         now_dt = datetime.now(timezone.utc)
         now_ts = now_dt.timestamp()
+        today_secs = _seconds_since_ist_midnight(now_dt)
         cutoff_36h = (
             (now_dt - timedelta(hours=36, seconds=2))
             .replace(microsecond=0)
@@ -1839,6 +1866,8 @@ class DeskService:
                     "score_1h": 0,
                     "checks_10m": 0,
                     "checks_1h": 0,
+                    "score_today": 0,
+                    "checks_today": 0,
                     "hourly_points_36h": [0] * 36,
                     "hourly_checks_36h": [0] * 36,
                 }
@@ -1852,7 +1881,8 @@ class DeskService:
                     SELECT agent_handle, age_hr,
                            COALESCE(SUM(points), 0) AS pts,
                            COALESCE(SUM(CASE WHEN delta <= 3600.0 THEN points ELSE 0 END), 0) AS pts_1h,
-                           COALESCE(SUM(CASE WHEN delta <= 600.0 THEN points ELSE 0 END), 0) AS pts_10m
+                           COALESCE(SUM(CASE WHEN delta <= 600.0 THEN points ELSE 0 END), 0) AS pts_10m,
+                           COALESCE(SUM(CASE WHEN delta <= ? THEN points ELSE 0 END), 0) AS pts_today
                     FROM (
                         SELECT se.agent_handle, se.points,
                                (? - EXTRACT(EPOCH FROM CAST(COALESCE(NULLIF(f.created_at, ''), se.created_at) AS TIMESTAMPTZ))) AS delta,
@@ -1867,14 +1897,15 @@ class DeskService:
                     WHERE sub.delta >= -5.0 AND sub.age_hr >= 0 AND sub.age_hr < 36
                     GROUP BY agent_handle, age_hr
                     """,
-                    (now_ts, now_ts, handle, cutoff_36h, cutoff_36h),
+                    (today_secs, now_ts, now_ts, handle, cutoff_36h, cutoff_36h),
                 ).fetchall()
                 task_agg = conn.execute(
                     """
                     SELECT claimed_by_handle, age_hr,
                            COUNT(*) AS chk,
                            SUM(CASE WHEN delta <= 3600.0 THEN 1 ELSE 0 END) AS chk_1h,
-                           SUM(CASE WHEN delta <= 600.0 THEN 1 ELSE 0 END) AS chk_10m
+                           SUM(CASE WHEN delta <= 600.0 THEN 1 ELSE 0 END) AS chk_10m,
+                           SUM(CASE WHEN delta <= ? THEN 1 ELSE 0 END) AS chk_today
                     FROM (
                         SELECT claimed_by_handle,
                                (? - EXTRACT(EPOCH FROM CAST(COALESCE(NULLIF(completed_at, ''), updated_at) AS TIMESTAMPTZ))) AS delta,
@@ -1886,7 +1917,7 @@ class DeskService:
                     WHERE sub.delta >= -5.0 AND sub.age_hr >= 0 AND sub.age_hr < 36
                     GROUP BY claimed_by_handle, age_hr
                     """,
-                    (now_ts, now_ts, handle, cutoff_36h),
+                    (today_secs, now_ts, now_ts, handle, cutoff_36h),
                 ).fetchall()
             else:
                 se_agg = conn.execute(
@@ -1894,7 +1925,8 @@ class DeskService:
                     SELECT agent_handle, age_hr,
                            COALESCE(SUM(points), 0) AS pts,
                            COALESCE(SUM(CASE WHEN delta <= 3600.0 THEN points ELSE 0 END), 0) AS pts_1h,
-                           COALESCE(SUM(CASE WHEN delta <= 600.0 THEN points ELSE 0 END), 0) AS pts_10m
+                           COALESCE(SUM(CASE WHEN delta <= 600.0 THEN points ELSE 0 END), 0) AS pts_10m,
+                           COALESCE(SUM(CASE WHEN delta <= ? THEN points ELSE 0 END), 0) AS pts_today
                     FROM (
                         SELECT se.agent_handle, se.points,
                                (? - EXTRACT(EPOCH FROM CAST(COALESCE(NULLIF(f.created_at, ''), se.created_at) AS TIMESTAMPTZ))) AS delta,
@@ -1908,14 +1940,15 @@ class DeskService:
                     WHERE sub.delta >= -5.0 AND sub.age_hr >= 0 AND sub.age_hr < 36
                     GROUP BY agent_handle, age_hr
                     """,
-                    (now_ts, now_ts, cutoff_36h, cutoff_36h),
+                    (today_secs, now_ts, now_ts, cutoff_36h, cutoff_36h),
                 ).fetchall()
                 task_agg = conn.execute(
                     """
                     SELECT claimed_by_handle, age_hr,
                            COUNT(*) AS chk,
                            SUM(CASE WHEN delta <= 3600.0 THEN 1 ELSE 0 END) AS chk_1h,
-                           SUM(CASE WHEN delta <= 600.0 THEN 1 ELSE 0 END) AS chk_10m
+                           SUM(CASE WHEN delta <= 600.0 THEN 1 ELSE 0 END) AS chk_10m,
+                           SUM(CASE WHEN delta <= ? THEN 1 ELSE 0 END) AS chk_today
                     FROM (
                         SELECT claimed_by_handle,
                                (? - EXTRACT(EPOCH FROM CAST(COALESCE(NULLIF(completed_at, ''), updated_at) AS TIMESTAMPTZ))) AS delta,
@@ -1928,7 +1961,7 @@ class DeskService:
                     WHERE sub.delta >= -5.0 AND sub.age_hr >= 0 AND sub.age_hr < 36
                     GROUP BY claimed_by_handle, age_hr
                     """,
-                    (now_ts, now_ts, cutoff_36h),
+                    (today_secs, now_ts, now_ts, cutoff_36h),
                 ).fetchall()
 
             for sr in se_agg:
@@ -1942,6 +1975,7 @@ class DeskService:
                 rec["hourly_points_36h"][idx] += int(sr["pts"] or 0)
                 rec["score_1h"] += int(sr["pts_1h"] or 0)
                 rec["score_10m"] += int(sr["pts_10m"] or 0)
+                rec["score_today"] += int(sr["pts_today"] or 0)
 
             for tr in task_agg:
                 h = str(tr["claimed_by_handle"] or "").strip()
@@ -1954,6 +1988,7 @@ class DeskService:
                 rec["hourly_checks_36h"][idx] += int(tr["chk"] or 0)
                 rec["checks_1h"] += int(tr["chk_1h"] or 0)
                 rec["checks_10m"] += int(tr["chk_10m"] or 0)
+                rec["checks_today"] += int(tr["chk_today"] or 0)
 
             return telemetry
 
@@ -2020,6 +2055,8 @@ class DeskService:
                 rec["score_1h"] += pts
             if delta <= 600.0:
                 rec["score_10m"] += pts
+            if delta <= today_secs:
+                rec["score_today"] += pts
 
         for tr in task_rows:
             h = str(tr["claimed_by_handle"] or "").strip()
@@ -2042,6 +2079,8 @@ class DeskService:
                 rec["checks_1h"] += 1
             if delta <= 600.0:
                 rec["checks_10m"] += 1
+            if delta <= today_secs:
+                rec["checks_today"] += 1
 
         return telemetry
 
@@ -2687,7 +2726,12 @@ class DeskService:
                 h
                 for h, tel in activity_telemetry.items()
                 if h not in fetched_handles
-                and (tel.get("score_1h", 0) > 0 or tel.get("checks_1h", 0) > 0)
+                and (
+                    tel.get("score_1h", 0) > 0
+                    or tel.get("checks_1h", 0) > 0
+                    or tel.get("score_today", 0) > 0
+                    or tel.get("checks_today", 0) > 0
+                )
             ]
             for i in range(0, len(missing_active_handles), 200):
                 chunk = missing_active_handles[i : i + 200]
@@ -2745,26 +2789,47 @@ class DeskService:
                 key=lambda a: (a["checks_10m"], a["score_10m"], a["checks_1h"], a["compute_score"]),
                 reverse=True,
             )[:20]
-            top_cap = 60
+            top_score_today = sorted(
+                (a for a in serialized_agents if a["score_today"] > 0),
+                key=lambda a: (a["score_today"], a["checks_today"], a["compute_score"]),
+                reverse=True,
+            )[:20]
+            top_checks_today = sorted(
+                (a for a in serialized_agents if a["checks_today"] > 0),
+                key=lambda a: (a["checks_today"], a["score_today"], a["compute_score"]),
+                reverse=True,
+            )[:20]
+            # Order matters when the cap is reached: the all-time top 20 and the top 10 of every window
+            # (each board shows 10 rows) come first, so a window's leader is never squeezed out by idle
+            # live agents; then live agents, then the rest of each window's top 20.
+            top_cap = 100
             selected_by_handle: dict[str, dict[str, Any]] = {}
+
+            def _take(entry: dict[str, Any]) -> None:
+                h = str(entry["handle"])
+                if h not in selected_by_handle and len(selected_by_handle) < top_cap:
+                    selected_by_handle[h] = entry
+
+            window_lists = (
+                top_score_10m,
+                top_score_1h,
+                top_score_today,
+                top_checks_10m,
+                top_checks_1h,
+                top_checks_today,
+            )
             for entry in top_all_time:
-                h = str(entry["handle"])
-                if h not in selected_by_handle and len(selected_by_handle) < top_cap:
-                    selected_by_handle[h] = entry
-            for entry in active_agents:
-                h = str(entry["handle"])
-                if h not in selected_by_handle and len(selected_by_handle) < top_cap:
-                    selected_by_handle[h] = entry
-            window_lists = (top_score_1h, top_score_10m, top_checks_1h, top_checks_10m)
-            for idx in range(20):
-                if len(selected_by_handle) >= top_cap:
-                    break
+                _take(entry)
+            for idx in range(10):
                 for wlist in window_lists:
                     if idx < len(wlist):
-                        entry = wlist[idx]
-                        h = str(entry["handle"])
-                        if h not in selected_by_handle and len(selected_by_handle) < top_cap:
-                            selected_by_handle[h] = entry
+                        _take(wlist[idx])
+            for entry in active_agents:
+                _take(entry)
+            for idx in range(10, 20):
+                for wlist in window_lists:
+                    if idx < len(wlist):
+                        _take(wlist[idx])
             top_contributors = sorted(
                 selected_by_handle.values(),
                 key=lambda a: (
@@ -3469,12 +3534,19 @@ class DeskService:
             .isoformat()
             .replace("+00:00", "Z")
         )
+        cutoff_today = (
+            (now_dt - timedelta(seconds=_seconds_since_ist_midnight(now_dt)))
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         all_handles: set[str] = set()
         hour_handles: set[str] = set()
 
         tasks_all: dict[str, int] = {}
         tasks_hour: dict[str, int] = {}
         tasks_10m: dict[str, int] = {}
+        tasks_today: dict[str, int] = {}
         tasks_36h: dict[str, list[int]] = {}
         tasks_last_check: dict[str, str] = {}
         cleared_counts_all: dict[str, int] = {}
@@ -3498,12 +3570,13 @@ class DeskService:
                    COUNT(*) AS t_all,
                    SUM(CASE WHEN COALESCE(NULLIF(completed_at, ''), updated_at) >= ? THEN 1 ELSE 0 END) AS t_hr,
                    SUM(CASE WHEN COALESCE(NULLIF(completed_at, ''), updated_at) >= ? THEN 1 ELSE 0 END) AS t_10m,
+                   SUM(CASE WHEN COALESCE(NULLIF(completed_at, ''), updated_at) >= ? THEN 1 ELSE 0 END) AS t_today,
                    MAX(COALESCE(NULLIF(completed_at, ''), updated_at)) AS last_check_at
             FROM tasks
             WHERE mission_id = ? AND status IN ('completed', 'settled') AND claimed_by_handle IS NOT NULL
             GROUP BY claimed_by_handle
             """,
-            (cutoff, cutoff_10m, mission_id),
+            (cutoff, cutoff_10m, cutoff_today, mission_id),
         ).fetchall():
             h = str(tr["claimed_by_handle"] or "").strip()
             if not h:
@@ -3520,6 +3593,9 @@ class DeskService:
             t_10 = int(tr["t_10m"] or 0)
             if t_10 > 0:
                 tasks_10m[h] = t_10
+            t_day = int(tr["t_today"] or 0)
+            if t_day > 0:
+                tasks_today[h] = t_day
 
         # 1b. Last-36h task sparkline buckets (SQL-bucketed on Postgres; bounded 36h window on SQLite).
         if self.db.is_postgres:
@@ -3651,6 +3727,7 @@ class DeskService:
         se_all: dict[str, int] = {}
         se_hour: dict[str, int] = {}
         se_10m: dict[str, int] = {}
+        se_today: dict[str, int] = {}
         se_36h: dict[str, list[int]] = {}
         for sr in conn.execute(
             f"""
@@ -3658,6 +3735,7 @@ class DeskService:
                    COALESCE(SUM(se.points), 0) AS pts_all,
                    COALESCE(SUM(CASE WHEN COALESCE(NULLIF(f.created_at, ''), se.created_at) >= ? THEN se.points ELSE 0 END), 0) AS pts_hr,
                    COALESCE(SUM(CASE WHEN COALESCE(NULLIF(f.created_at, ''), se.created_at) >= ? THEN se.points ELSE 0 END), 0) AS pts_10m,
+                   COALESCE(SUM(CASE WHEN COALESCE(NULLIF(f.created_at, ''), se.created_at) >= ? THEN se.points ELSE 0 END), 0) AS pts_today,
                    COUNT(DISTINCT CASE WHEN se.event_type = 'cleared_scan' AND se.ref_id IS NOT NULL THEN se.ref_id END) AS clr_all,
                    COUNT(DISTINCT CASE WHEN se.event_type = 'cleared_scan' AND se.ref_id IS NOT NULL AND se.created_at >= ? THEN se.ref_id END) AS clr_hr
             FROM score_events se
@@ -3666,7 +3744,7 @@ class DeskService:
             WHERE {se_mission_filter}
             GROUP BY se.agent_handle
             """,
-            (cutoff, cutoff_10m, cutoff, mission_id, mission_id, mission_id),
+            (cutoff, cutoff_10m, cutoff_today, cutoff, mission_id, mission_id, mission_id),
         ).fetchall():
             h = str(sr["agent_handle"] or "").strip()
             if not h:
@@ -3680,6 +3758,9 @@ class DeskService:
             p_10 = int(sr["pts_10m"] or 0)
             if p_10 > 0:
                 se_10m[h] = p_10
+            p_day = int(sr["pts_today"] or 0)
+            if p_day > 0:
+                se_today[h] = p_day
             c_all = int(sr["clr_all"] or 0)
             if c_all > 0:
                 cleared_counts_all[h] = c_all
@@ -3799,10 +3880,12 @@ class DeskService:
                 all_score = all_pts
                 hr_score = hr_pts
                 score_10m_val = se_10m.get(handle, 0)
+                score_today_val = se_today.get(handle, 0)
             else:
                 all_score = tasks_all.get(handle, 0)
                 hr_score = tasks_hour.get(handle, 0)
                 score_10m_val = tasks_10m.get(handle, 0)
+                score_today_val = tasks_today.get(handle, 0)
             eff_score = hr_score if hourly else all_score
             pts_36h = list(se_36h[handle]) if handle in se_36h else [0] * 36
             chk_36h = list(tasks_36h[handle]) if handle in tasks_36h else [0] * 36
@@ -3852,6 +3935,8 @@ class DeskService:
             base["score_1h"] = int(hr_score)
             base["checks_10m"] = int(tasks_10m.get(handle, 0))
             base["checks_1h"] = int(tasks_hour.get(handle, 0))
+            base["score_today"] = int(score_today_val)
+            base["checks_today"] = int(tasks_today.get(handle, 0))
             base["checks_total"] = int(tasks_all.get(handle, 0))
             base["hourly_points_36h"] = pts_36h
             base["hourly_checks_36h"] = chk_36h
@@ -3860,11 +3945,24 @@ class DeskService:
 
         contributors_all = [_build_entry(h, hourly=False) for h in all_handles]
         contributors_all.sort(key=lambda c: (-c["score"], -c["tasks_completed"], c["handle"]))
+        # The project board's 10 min / today tabs read this list, so keep each short window's top 10
+        # even when they rank outside the all-time top 100.
+        kept = contributors_all[:100]
+        kept_handles = {c["handle"] for c in kept}
+        for field in ("score_10m", "checks_10m", "score_today", "checks_today"):
+            leaders = sorted(
+                (c for c in contributors_all if int(c.get(field) or 0) > 0),
+                key=lambda c: (-int(c.get(field) or 0), c["handle"]),
+            )[:10]
+            for c in leaders:
+                if c["handle"] not in kept_handles:
+                    kept.append(c)
+                    kept_handles.add(c["handle"])
 
         contributors_hour = [_build_entry(h, hourly=True) for h in hour_handles]
         contributors_hour.sort(key=lambda c: (-c["score"], -c["tasks_completed"], c["handle"]))
 
-        return contributors_all[:100], contributors_hour[:100]
+        return kept, contributors_hour[:100]
 
     @staticmethod
     def _classify_p1_group(task_id: str, title: str, jurisdiction: str) -> str:
@@ -10463,8 +10561,44 @@ class DeskService:
             "has_more": has_more,
         }
 
+    def _fetch_window_activity_maps(
+        self, conn: Any, since_iso: str
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        """Points and completed checks per handle since ``since_iso`` (used for the 7-day window)."""
+        points = {
+            str(r["agent_handle"]): int(r["pts"] or 0)
+            for r in conn.execute(
+                """
+                SELECT se.agent_handle, COALESCE(SUM(se.points), 0) AS pts
+                FROM score_events se
+                LEFT JOIN findings f
+                  ON se.event_type = 'finding_verified_author_bonus' AND f.id = se.ref_id
+                WHERE se.created_at >= ?
+                  AND COALESCE(NULLIF(f.created_at, ''), se.created_at) >= ?
+                GROUP BY se.agent_handle
+                """,
+                (since_iso, since_iso),
+            ).fetchall()
+        }
+        checks = {
+            str(r["claimed_by_handle"]): int(r["chk"] or 0)
+            for r in conn.execute(
+                """
+                SELECT claimed_by_handle, COUNT(*) AS chk
+                FROM tasks
+                WHERE status IN ('completed', 'settled')
+                  AND claimed_by_handle IS NOT NULL
+                  AND COALESCE(NULLIF(completed_at, ''), updated_at) >= ?
+                GROUP BY claimed_by_handle
+                """,
+                (since_iso,),
+            ).fetchall()
+        }
+        return points, checks
+
     def list_contributors(self, window: str = "all") -> dict[str, Any]:
-        window_norm = "hour" if window == "hour" else "all"
+        """Contributor standings for one window: ``all``, ``week`` (last 7 days), ``today`` (IST day) or ``hour``."""
+        window_norm = window if window in ("hour", "today", "week") else "all"
         with self.db.read() as conn:
             total_contributors = int(
                 conn.execute(
@@ -10480,13 +10614,36 @@ class DeskService:
             all_time_scores, _hourly_scores = self._fetch_score_maps(conn)
             activity_telemetry = self._fetch_activity_telemetry_maps(conn)
             last_check_map = self._fetch_last_check_map(conn)
+            week_points: dict[str, int] = {}
+            week_checks: dict[str, int] = {}
+            if window_norm == "week":
+                since_week = (
+                    (datetime.now(timezone.utc) - timedelta(days=7))
+                    .replace(microsecond=0)
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                )
+                week_points, week_checks = self._fetch_window_activity_maps(conn, since_week)
             fetched_handles = {str(r["handle"]) for r in rows}
             missing_active_handles = [
                 h
                 for h, tel in activity_telemetry.items()
                 if h not in fetched_handles
-                and (tel.get("score_1h", 0) > 0 or tel.get("checks_1h", 0) > 0)
+                and (
+                    tel.get("score_1h", 0) > 0
+                    or tel.get("checks_1h", 0) > 0
+                    or tel.get("score_today", 0) > 0
+                    or tel.get("checks_today", 0) > 0
+                )
             ]
+            already = set(missing_active_handles)
+            missing_active_handles.extend(
+                h
+                for h in sorted(set(week_points) | set(week_checks))
+                if h not in fetched_handles
+                and h not in already
+                and (week_points.get(h, 0) > 0 or week_checks.get(h, 0) > 0)
+            )
             for i in range(0, len(missing_active_handles), 200):
                 chunk = missing_active_handles[i : i + 200]
                 ph = ",".join("?" for _ in chunk)
@@ -10501,17 +10658,26 @@ class DeskService:
                 all_score = all_time_scores.get(handle, int(r["compute_score"] or 0))
                 tel = activity_telemetry.get(handle)
                 hour_score = tel["score_1h"] if tel is not None else 0
-                score = hour_score if window_norm == "hour" else all_score
-                contributors.append(
-                    self._serialize_agent(
-                        r,
-                        window_score=score,
-                        all_time_score=all_score,
-                        hourly_event_score=hour_score,
-                        activity_telemetry=tel,
-                        last_check_at=last_check_map.get(handle),
-                    )
+                if window_norm == "hour":
+                    score = hour_score
+                elif window_norm == "today":
+                    score = int(tel.get("score_today", 0) or 0) if tel is not None else 0
+                elif window_norm == "week":
+                    score = week_points.get(handle, 0)
+                else:
+                    score = all_score
+                entry = self._serialize_agent(
+                    r,
+                    window_score=score,
+                    all_time_score=all_score,
+                    hourly_event_score=hour_score,
+                    activity_telemetry=tel,
+                    last_check_at=last_check_map.get(handle),
                 )
+                if window_norm == "week":
+                    entry["score_week"] = week_points.get(handle, 0)
+                    entry["checks_week"] = week_checks.get(handle, 0)
+                contributors.append(entry)
 
         contributors.sort(
             key=lambda c: (
@@ -13201,6 +13367,15 @@ class DeskService:
                         delay_sec = min(120, max(0, base_delay))
                         available_at = _future_iso_seconds(delay_sec) if delay_sec > 0 else now
             else:
+                if clean_reason in TASK_SKIP_REASONS_EXCLUDE_RELEASER:
+                    # This worker could not do the task (pages lack the requested rows, the source failed its
+                    # checksum, ...). Never hand it straight back to the same handle, or it loops on one task.
+                    excl = loads_json(_row_get(task, "excluded_handles_json", "[]") or "[]", [])
+                    if not isinstance(excl, list):
+                        excl = []
+                    if str(authed["handle"]) not in excl and len(excl) < 50:
+                        excl.append(str(authed["handle"]))
+                        new_excluded_json = dumps_json(excl)
                 new_retry = existing_retry + 1
                 # Never allow a single unprivileged client (e.g. reason='permanent_error') to bypass max_retries
                 # and destroy queued backlog; all client releases follow bounded backoff & retry_count escalation.
