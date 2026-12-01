@@ -162,6 +162,35 @@ def test_component_missing_from_actuals_is_unevaluable_even_if_group_totals_matc
     assert "No actuals counterpart for estimates line(s) 3.02" in meta["readings"][0]["reason"]
 
 
+def test_renamed_component_with_matching_intermediate_be_stays_evaluable() -> None:
+    """When a component is renamed between budgets (e.g. Non EAP -> Programme) but its intermediate-year
+    BE ties across both statements, it pairs cleanly instead of turning unevaluable."""
+    spec = _spec()
+    spec["lines"] = [spec["lines"][2]]
+    # Rename 3.02 in actuals while preserving its intermediate-year BE (5.00).
+    actuals = [
+        s.replace("3.02 Support from National Investment Fund", "3.02 Programme Component")
+        if s.startswith("3.02 ")
+        else s
+        for s in ACTUALS
+    ]
+    spec["lines"][0]["actuals"][1]["name"] = f"{PMSSY} > Programme Component"
+    leads, cleared, audited, _, meta = ub.run_ub1_union_budget_lines(_records(ESTIMATES, actuals), _context(spec))
+    assert len(leads) == 1 and cleared == 0
+    assert audited == pytest.approx(40.0 * ub.CRORE)
+    assert meta["readings"][0]["status"] == "read"
+
+
+def test_excluded_book_entry_sibling_does_not_trigger_partial_scheme_title() -> None:
+    spec = _spec()
+    spec["lines"] = [spec["lines"][2]]
+    loan_interest = "3.03 Interest under HEFA Loan 1.00 ... 1.00 5.00 ... 5.00 4.00 ... 4.00 5.00 ... 5.00"
+    estimates = [*ESTIMATES[:17], loan_interest, *ESTIMATES[17:]]
+    leads, *_ = ub.run_ub1_union_budget_lines(_records(estimates, ACTUALS), _context(spec))
+    assert len(leads) == 1
+    assert "(budget lines" not in leads[0].title
+
+
 def test_rows_two_printed_lines_on_one_text_line_and_figures_in_names() -> None:
     line = (
         "1. Rate 7.5 scheme 1.00 ... 1.00 2.00 ... 2.00 3.00 ... 3.00 4.00 ... 4.00 "

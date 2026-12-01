@@ -12758,7 +12758,6 @@ class DeskService:
                         f"(COALESCE(TRIM(t.methodology_code), '') = '' OR UPPER(TRIM(t.methodology_code)) IN ({mph}))"
                     )
                     common_params.extend(sorted_allowed)
->>>>>>> origin/main
                 if max_estimated_tokens is not None:
                     common_clauses.append("(t.estimated_tokens IS NULL OR t.estimated_tokens <= ?)")
                     common_params.append(int(max_estimated_tokens))

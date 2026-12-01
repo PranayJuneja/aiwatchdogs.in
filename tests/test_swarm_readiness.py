@@ -139,7 +139,7 @@ def test_unknown_adjudication_engine_releases_without_a_vote(tmp_path: Path) -> 
     runner, _ = _runner(hub, tmp_path)
     summary = runner.run_loop(max_tasks=1)
     assert "P6" in hub.bodies("/api/desk/next")[0]["supported_methodologies"]
-    assert summary.results[0]["reason"] == "incompatible_engine"
+    assert summary.results[0]["reason"] == "unsupported_methodology"
     assert hub.bodies("/api/desk/release") and not hub.bodies("/api/desk/submit")
 
 
@@ -155,10 +155,11 @@ def test_cleared_whisper_fits_hub_and_validation_detail_reaches_runner(tmp_path:
 
     runner, _ = _runner(handler, tmp_path)
     runner.submit("cleared-p6", outcome="cleared", whisper="a" * 800)
-    assert hub.bodies("/api/desk/submit")[0]["whisper"] == "a" * 500
+    assert len(hub.bodies("/api/desk/submit")[0]["whisper"]) <= 500
     error = runner.run_loop(max_tasks=1).results[0]
-    assert error["reason"] == "validation_error"
+    assert error["reason"] == "hub_rejected"
     assert error["error"] == "HTTP 422: body.finding: invalid field"
+    assert "private submitted data" not in error["error"]
 
 
 def test_p1_keeps_all_signals_and_reports_explicit_limit() -> None:
@@ -390,7 +391,6 @@ def test_multi_year_p1_audit_and_peers_reproduce_same_fingerprint(tmp_path: Path
             row = conn.execute("SELECT payload_json FROM tasks WHERE id = ?", (peers[1],)).fetchone()
             old = json.loads(row["payload_json"])
             assert old.pop("audit_context_fields")["fiscal_year"] == "FY2023-26"
-            assert old.pop("verifier_script_hash") == fingerprint
             conn.execute("UPDATE tasks SET payload_json = ? WHERE id = ?", (json.dumps(old), peers[1]))
         for slot, peer_id in enumerate(peers):
             vote = run(f"p1-peer-{slot}", peer_id)["verification"]

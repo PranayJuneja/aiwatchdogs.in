@@ -44,7 +44,6 @@ both carry (the budget estimate of the year in between).
 
 from __future__ import annotations
 
-from collections import Counter
 import math
 import re
 from dataclasses import dataclass, field
@@ -631,19 +630,43 @@ def _read_rows(lines_by_number: dict[str, LineReading], rows: Any) -> tuple[list
 
 
 def unmatched_allocations(estimates: list[LineReading], actuals: list[LineReading]) -> list[str]:
-    """Find funded components missing from a cross-year group, allowing for renumbering."""
-    if len(estimates) == len(actuals) == 1 and not (estimates[0].parents or actuals[0].parents):
-        return []  # The linked unit itself is the counterpart.
-    available = Counter(normalise_name(row.name) for row in actuals)
-    missing = []
+    """Find funded components missing from a cross-year group, allowing for renumbering and renames.
+
+    Pairs components first by normalized printed name, then falls back to pairing remaining funded
+    components 1-to-1 when their printed budget estimate for the common year in between ties
+    (for example ``Non EAP Component`` renamed to ``Programme Component`` with the same BE).
+    """
+    if len(estimates) == len(actuals) == 1:
+        return []  # Single-row unit: the linked line itself is the counterpart.
+    unmatched_actuals = list(actuals)
+    still_missing: list[LineReading] = []
     for row in estimates:
         if (row.values[COL_BUDGET_PREV] or 0.0) <= 0:
             continue
         name = normalise_name(row.name)
-        if available[name]:
-            available[name] -= 1
+        idx = next((i for i, act in enumerate(unmatched_actuals) if normalise_name(act.name) == name), None)
+        if idx is not None:
+            unmatched_actuals.pop(idx)
         else:
-            missing.append(row.number)
+            still_missing.append(row)
+
+    missing: list[str] = []
+    for row in still_missing:
+        est_common = row.values[COL_BUDGET]
+        if est_common is not None and est_common > 0:
+            idx = next(
+                (
+                    i
+                    for i, act in enumerate(unmatched_actuals)
+                    if act.values[COL_BUDGET_PREV] is not None
+                    and abs(float(act.values[COL_BUDGET_PREV]) - float(est_common)) <= 0.01
+                ),
+                None,
+            )
+            if idx is not None:
+                unmatched_actuals.pop(idx)
+                continue
+        missing.append(row.number)
     return missing
 
 
@@ -752,16 +775,27 @@ def run_ub1_union_budget_lines(
         name = name[:MAX_NAME_LENGTH]
         entity = entity_label(name, department)
         on_lines = _numbers(est_rows)
-        # When a scheme heading has funded siblings outside this comparison, name
-        # the included rows in its title too, so the percentage has a clear scope.
+        # When a scheme heading has funded spending siblings outside this comparison (ignoring excluded
+        # book entries), name the included rows in its title too so the percentage has a clear scope.
         scope = est_rows[0].parents
         title_entity = entity
-        if scope and normalise_name(name.split(" > ")[-1]) == normalise_name(scope[-1]) and any(
-            row.parents == scope and row not in est_rows and (row.values[COL_BUDGET_PREV] or 0) > 0
-            for row in estimates_lines.values()
+        if (
+            scope
+            and all(row.parents == scope for row in est_rows)
+            and normalise_name(name.split(" > ")[-1]) == normalise_name(scope[-1])
+            and any(
+                row.parents == scope
+                and row not in est_rows
+                and not BOOK_ENTRY_RE.match(row.name)
+                and (row.values[COL_BUDGET_PREV] or 0) > 0
+                for row in estimates_lines.values()
+            )
         ):
             numbers = ", ".join(row.number for row in est_rows)
-            title_entity = f"{entity} (budget lines {numbers})"
+            suffix = f" (budget lines {numbers})"
+            max_base = max(40, MAX_ENTITY_LENGTH - len(suffix))
+            base = entity if len(entity) <= max_base else entity[: max_base - 1].rstrip() + "…"
+            title_entity = f"{base}{suffix}"
         cites = _citations(estimates_url, estimates_sha, est_rows, "estimates", estimates_doc.budget)
         reading: dict[str, Any] = {
             "key": key,
