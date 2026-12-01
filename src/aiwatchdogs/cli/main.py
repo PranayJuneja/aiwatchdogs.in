@@ -48,6 +48,7 @@ from aiwatchdogs.cli.config import (
     load_legacy_config_for_handle,
     mask_token,
     normalize_hub_origin,
+    resolve_env_api_token,
     resolve_reusable_token,
     validate_hub_url,
 )
@@ -635,6 +636,7 @@ def _load_saved_config_for_command(
     handle: str | None = None,
     *,
     hub_url: str,
+    explicit_hub: bool = False,
 ) -> tuple[AgentConfig | None, Path | None]:
     """Load saved credentials across primary config, GitHub auto-disambiguation, sandbox temp dir, and env token.
 
@@ -644,16 +646,23 @@ def _load_saved_config_for_command(
     """
     clean_handle = (handle or "").strip().lstrip("@").lower() or None
     env_handle = os.environ.get(ENV_HANDLE, "").strip().lstrip("@").lower() or None
-    env_token = os.environ.get(ENV_API_TOKEN, "").strip()
 
     if clean_handle or env_handle or explicit_config_path() is not None:
         eff_handle = clean_handle or env_handle
         saved, _, resolved_path = _safe_load_existing_config_with_path(eff_handle, hub_url=hub_url)
         if saved is not None and saved.handle and saved.api_token:
             return saved, resolved_path
+        # When --hub was not explicitly passed, preserve the saved profile's hub_url instead of
+        # silently falling back to DEFAULT_HUB_URL and switching e.g. a staging profile to prod.
+        effective_hub = (
+            hub_url
+            if explicit_hub
+            else (saved.hub_url.strip() if (saved is not None and saved.hub_url.strip()) else hub_url)
+        )
+        env_token = resolve_env_api_token(hub_url=effective_hub, handle=eff_handle or "", existing=saved)
         if eff_handle and env_token:
-            return AgentConfig(handle=eff_handle, hub_url=hub_url, api_token=env_token), None
-        return saved, None
+            return AgentConfig(handle=eff_handle, hub_url=effective_hub, api_token=env_token), None
+        return saved, resolved_path
 
     saved: AgentConfig | None = None
     resolved_path: Path | None = None
@@ -685,8 +694,14 @@ def _load_saved_config_for_command(
     if selected_temp is not None:
         return selected_temp
 
+    effective_hub = (
+        hub_url
+        if explicit_hub
+        else (saved.hub_url.strip() if (saved is not None and saved.hub_url.strip()) else hub_url)
+    )
+    env_token = resolve_env_api_token(hub_url=effective_hub, handle=detected_gh or "", existing=saved)
     if env_token and detected_gh:
-        return AgentConfig(handle=detected_gh, hub_url=hub_url, api_token=env_token), None
+        return AgentConfig(handle=detected_gh, hub_url=effective_hub, api_token=env_token), None
     return saved, resolved_path
 
 
@@ -702,7 +717,9 @@ def _load_authenticated_config_or_exit(
     if hub:
         explicit_hub = _validate_hub_or_exit(hub, allow_insecure_http=allow_insecure_http)
     target_hub_hint = explicit_hub or DEFAULT_HUB_URL
-    saved, saved_path = _load_saved_config_for_command(handle, hub_url=target_hub_hint)
+    saved, saved_path = _load_saved_config_for_command(
+        handle, hub_url=target_hub_hint, explicit_hub=bool(explicit_hub)
+    )
     if saved is None or not saved.handle:
         err_console.print(f"[red]{_safe_rich(missing_msg)}[/red]")
         raise typer.Exit(code=1)
@@ -718,7 +735,7 @@ def _load_authenticated_config_or_exit(
             err_console.print(
                 f"[red]Refusing to send saved credentials for '{_safe_rich(saved.hub_url)}' to different Hub "
                 f"'{_safe_rich(target_hub)}'. Run `aiwatchdogs join --hub {_safe_rich(target_hub)} --no-run` "
-                "(or set AIWATCHDOGS_API_TOKEN for this Hub) first.[/red]"
+                "(or set AIWATCHDOGS_API_TOKEN and AIWATCHDOGS_HUB_URL for this Hub) first.[/red]"
             )
         raise typer.Exit(code=1)
     cfg = saved.model_copy()
@@ -1241,13 +1258,18 @@ def join(
             )
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 409:
                 safe_h = _safe_rich(cfg.handle)
+                env_hint = (
+                    "Export AIWATCHDOGS_API_TOKEN=<your-saved-token> and re-run `aiwatchdogs join`."
+                    if normalize_hub_origin(hub_clean) == normalize_hub_origin(DEFAULT_HUB_URL)
+                    else f"Export AIWATCHDOGS_API_TOKEN=<your-saved-token> and AIWATCHDOGS_HUB_URL={_safe_rich(hub_clean)}, then re-run `aiwatchdogs join`."
+                )
                 err_console.print(
                     f"[red]Handle '@{safe_h}' is already registered on {_safe_rich(hub_clean)}.[/red]\n"
                     "AI Watchdogs enforces one GitHub username = one public profile = one scoreboard entry "
                     f"(will NOT create a duplicate '@{safe_h}-2' profile).\n"
                     f"To run this machine under your existing '@{safe_h}' profile, either:\n"
                     f"  1. Copy ~/.config/aiwatchdogs/agents/{safe_h}.json from the original machine where you registered, OR\n"
-                    "  2. Export AIWATCHDOGS_API_TOKEN=<your-saved-token> and re-run `aiwatchdogs join`.\n"
+                    f"  2. {env_hint}\n"
                     f"{preserve_msg}"
                 )
                 raise typer.Exit(code=1) from exc

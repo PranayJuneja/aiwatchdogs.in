@@ -7,6 +7,7 @@ live enforcement and retroactive migration follow one exact specification.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from typing import Any, Callable, Iterable
@@ -171,6 +172,33 @@ def build_attr_conflict_sql(
     if enforce_attr:
         return ("1 = 1", [])
     return (f"TRIM(COALESCE({col_expr}, '')) != ''", [])
+
+
+def coerce_bool_flag(value: Any) -> bool:
+    """Safely coerce a DB/dict boolean flag without crashing on non-numeric strings or inf/NaN."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, float):
+        return math.isfinite(value) and value != 0.0
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in {"1", "true", "yes", "on", "t", "y"}:
+            return True
+        if cleaned in {"", "0", "false", "no", "off", "f", "n"}:
+            return False
+        try:
+            return int(cleaned) != 0
+        except ValueError:
+            try:
+                fval = float(cleaned)
+            except ValueError:
+                return False
+            return math.isfinite(fval) and fval != 0.0
+    return bool(value)
 
 
 def _same_ip_sybil_conflict(
@@ -433,7 +461,7 @@ def evaluate_pairwise_quorum(
         v_harness = norm_attr(_get(v, "coding_agent"))
         v_model = norm_attr(_get(v, "coding_agent_model"))
         v_verdict = str(_get(v, "verdict") or "").strip().lower()
-        v_gh_verified = bool(int(_get(v, "github_verified", 0) or 0))
+        v_gh_verified = coerce_bool_flag(_get(v, "github_verified", 0))
         v_gh_uid = norm_attr(_get(v, "github_user_id"))
         v_ip = norm_attr(_get(v, "registered_ip_hash"))
 

@@ -19,6 +19,8 @@ import json
 import os
 import re
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +33,9 @@ _SAFE_EVENT_TYPE_RE = re.compile(r"^[a-z0-9_.-]{1,64}$")
 DEFAULT_MAX_SUBSCRIBERS = int(os.environ.get("AIWATCHDOGS_SSE_MAX_SUBSCRIBERS", "100"))
 DEFAULT_MAX_PER_CLIENT = int(os.environ.get("AIWATCHDOGS_SSE_MAX_PER_CLIENT", "5"))
 DEFAULT_POLL_SECONDS = max(1.0, float(os.environ.get("AIWATCHDOGS_SSE_POLL_SECONDS", "8.0")))
+DEFAULT_GAP_TTL_SECONDS = max(5.0, float(os.environ.get("AIWATCHDOGS_SSE_GAP_TTL_SECONDS", "60.0")))
+_MAX_PENDING_GAPS = 500
+_MAX_SEEN_IDS = 2000
 
 
 class SSESubscriberLimitError(Exception):
@@ -46,6 +51,90 @@ def _sanitize_event_type(event_type: str) -> str:
     if _SAFE_EVENT_TYPE_RE.fullmatch(cleaned):
         return cleaned
     return "whisper"
+
+
+class _GapTracker:
+    """Tracks out-of-order missing integer event IDs as sorted disjoint intervals.
+
+    Maintains a monotonically non-decreasing ``contiguous_id`` that never
+    advances past an unresolved gap (until filled, suppressed, or expired past
+    ``gap_ttl_seconds``), ensuring SSE wire ``id:`` cursors never skip
+    late-committing transactions and never move backward.
+    """
+
+    def __init__(
+        self,
+        initial_id: int,
+        *,
+        gap_ttl_seconds: float,
+        max_intervals: int = _MAX_PENDING_GAPS,
+    ) -> None:
+        floor = max(0, int(initial_id))
+        self.contiguous_id: int = floor
+        self.high_water: int = floor
+        self._gap_ttl_seconds: float = max(0.0, float(gap_ttl_seconds))
+        self._max_intervals: int = max(1, int(max_intervals))
+        self._intervals: list[list[Any]] = []
+
+    def _recompute_contiguous(self) -> None:
+        if not self._intervals:
+            if self.high_water > self.contiguous_id:
+                self.contiguous_id = self.high_water
+        else:
+            lowest_gap = int(self._intervals[0][0])
+            if lowest_gap - 1 > self.contiguous_id:
+                self.contiguous_id = lowest_gap - 1
+
+    def _remove_id(self, ev_id: int) -> None:
+        if not self._intervals:
+            return
+        updated: list[list[Any]] = []
+        for lo, hi, ts in self._intervals:
+            if ev_id < lo or ev_id > hi:
+                updated.append([lo, hi, ts])
+            elif lo == hi:
+                continue
+            elif ev_id == lo:
+                updated.append([lo + 1, hi, ts])
+            elif ev_id == hi:
+                updated.append([lo, hi - 1, ts])
+            else:
+                updated.append([lo, ev_id - 1, ts])
+                updated.append([ev_id + 1, hi, ts])
+        self._intervals = updated
+        if len(self._intervals) > self._max_intervals:
+            self._intervals = self._intervals[-self._max_intervals :]
+
+    def expire(self, now_mono: float, *, suppressed_ids: set[int] | None = None) -> None:
+        if self._intervals:
+            self._intervals = [
+                iv for iv in self._intervals if (now_mono - float(iv[2])) <= self._gap_ttl_seconds
+            ]
+        if suppressed_ids:
+            for sid in suppressed_ids:
+                self._remove_id(sid)
+        self._recompute_contiguous()
+
+    def observe(
+        self,
+        ev_id: int,
+        now_mono: float,
+        *,
+        suppressed_ids: set[int] | None = None,
+    ) -> None:
+        self.expire(now_mono, suppressed_ids=suppressed_ids)
+        if ev_id > self.high_water:
+            if ev_id > self.high_water + 1:
+                self._intervals.append([self.high_water + 1, ev_id - 1, now_mono])
+                if len(self._intervals) > self._max_intervals:
+                    self._intervals = self._intervals[-self._max_intervals :]
+            self.high_water = ev_id
+            if suppressed_ids:
+                for sid in suppressed_ids:
+                    self._remove_id(sid)
+        else:
+            self._remove_id(ev_id)
+        self._recompute_contiguous()
 
 
 class SSEBroker:
@@ -71,6 +160,49 @@ class SSEBroker:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._poller_task: asyncio.Task[None] | None = None
         self._poller_last_id: int = 0
+        self._pending_gap_ids: dict[int, float] = {}
+        self._poller_seen_ids: OrderedDict[int, None] = OrderedDict()
+        self._suppressed_ids: OrderedDict[int, None] = OrderedDict()
+        self._gap_ttl_seconds: float = DEFAULT_GAP_TTL_SECONDS
+
+    def _mark_seen_locked(self, ev_id: int) -> None:
+        self._pending_gap_ids.pop(ev_id, None)
+        self._poller_seen_ids[ev_id] = None
+        self._poller_seen_ids.move_to_end(ev_id)
+        while len(self._poller_seen_ids) > _MAX_SEEN_IDS:
+            self._poller_seen_ids.popitem(last=False)
+
+    def _mark_suppressed_locked(self, ev_id: int) -> None:
+        self._suppressed_ids[ev_id] = None
+        self._suppressed_ids.move_to_end(ev_id)
+        while len(self._suppressed_ids) > _MAX_SEEN_IDS:
+            self._suppressed_ids.popitem(last=False)
+
+    def _get_suppressed_snapshot(self) -> set[int]:
+        with self._state_lock:
+            return set(self._suppressed_ids.keys())
+
+    def _record_gaps_locked(
+        self,
+        prev_high: int,
+        new_high: int,
+        observed_ids: set[int],
+        now_mono: float,
+    ) -> None:
+        if new_high <= prev_high + 1:
+            return
+        start_id = max(prev_high + 1, new_high - _MAX_PENDING_GAPS)
+        for missing_id in range(start_id, new_high):
+            if (
+                missing_id in observed_ids
+                or missing_id in self._poller_seen_ids
+                or missing_id in self._suppressed_ids
+            ):
+                continue
+            self._pending_gap_ids.setdefault(missing_id, now_mono)
+        while len(self._pending_gap_ids) > _MAX_PENDING_GAPS:
+            oldest_key = min(self._pending_gap_ids, key=self._pending_gap_ids.__getitem__)
+            self._pending_gap_ids.pop(oldest_key, None)
 
     @property
     def subscriber_count(self) -> int:
@@ -193,8 +325,21 @@ class SSEBroker:
         with self._state_lock:
             if assigned_id is not None:
                 envelope["id"] = assigned_id
-                if assigned_id > self._poller_last_id:
-                    self._poller_last_id = assigned_id
+                if self._subscribers:
+                    prev_high = self._poller_last_id
+                    self._mark_seen_locked(assigned_id)
+                    # Only advance the shared poller cursor for contiguous IDs; if
+                    # assigned_id > prev_high + 1 (e.g. a burst of cross-instance writes
+                    # or an uncommitted concurrent transaction), leave _poller_last_id at
+                    # prev_high so _poll_once() paginates every intervening committed event
+                    # without hitting the _MAX_PENDING_GAPS cap, and skips assigned_id via
+                    # _poller_seen_ids.
+                    if assigned_id == prev_high + 1:
+                        self._poller_last_id = assigned_id
+                else:
+                    # Keep poller cursor and gap tracking idle when no subscribers are connected.
+                    self._poller_last_id = 0
+                    self._pending_gap_ids.clear()
             subscribers_snapshot = list(self._subscribers)
             target_loop = self._loop
 
@@ -241,10 +386,18 @@ class SSEBroker:
         *,
         limit: int = 200,
         event_type: str | None = None,
-    ) -> tuple[list[dict[str, Any]], int, int]:
-        """Fetch one page of persisted non-quarantined events, returning (events, last_raw_id, raw_count)."""
+        include_suppressed: bool = False,
+    ) -> tuple[list[dict[str, Any]], int, int, set[int]]:
+        """Fetch one page of persisted non-quarantined events.
+
+        Returns ``(events, last_raw_id, raw_count, committed_ids)``. When
+        ``include_suppressed=True`` (used by the live poller and SSE replay),
+        quarantined/redacted rows are still filtered out of ``events`` but their
+        IDs are included in ``committed_ids`` so committed suppressed rows are
+        never misclassified as uncommitted transaction gaps.
+        """
         if self._db is None:
-            return [], int(since_id), 0
+            return [], int(since_id), 0, set()
         capped = max(1, min(int(limit), 500))
         quarantine_guard = (
             "(e.finding_id IS NULL OR NOT EXISTS ("
@@ -255,7 +408,7 @@ class SSEBroker:
             if event_type:
                 rows = conn.execute(
                     f"""
-                    SELECT e.id, e.event_type, e.payload_json, e.created_at
+                    SELECT e.id, e.event_type, e.payload_json, e.created_at, 1 AS is_visible
                     FROM events e
                     WHERE e.id > ? AND e.event_type = ? AND {quarantine_guard}
                     ORDER BY e.id ASC
@@ -263,10 +416,22 @@ class SSEBroker:
                     """,
                     (since_id, event_type, capped),
                 ).fetchall()
+            elif include_suppressed:
+                rows = conn.execute(
+                    f"""
+                    SELECT e.id, e.event_type, e.payload_json, e.created_at,
+                           CASE WHEN {quarantine_guard} THEN 1 ELSE 0 END AS is_visible
+                    FROM events e
+                    WHERE e.id > ?
+                    ORDER BY e.id ASC
+                    LIMIT ?
+                    """,
+                    (since_id, capped),
+                ).fetchall()
             else:
                 rows = conn.execute(
                     f"""
-                    SELECT e.id, e.event_type, e.payload_json, e.created_at
+                    SELECT e.id, e.event_type, e.payload_json, e.created_at, 1 AS is_visible
                     FROM events e
                     WHERE e.id > ? AND {quarantine_guard}
                     ORDER BY e.id ASC
@@ -276,10 +441,14 @@ class SSEBroker:
                 ).fetchall()
         results: list[dict[str, Any]] = []
         last_raw_id = int(since_id)
+        committed_ids: set[int] = set()
         for r in rows:
             ev_id = int(r["id"])
+            committed_ids.add(ev_id)
             if ev_id > last_raw_id:
                 last_raw_id = ev_id
+            if int(r["is_visible"]) != 1:
+                continue
             payload = loads_json(r["payload_json"], {})
             if not isinstance(payload, dict):
                 payload = {}
@@ -295,7 +464,7 @@ class SSEBroker:
                     "timestamp": str(r["created_at"]),
                 }
             )
-        return results, last_raw_id, len(rows)
+        return results, last_raw_id, len(rows), committed_ids
 
     def fetch_events_since(
         self,
@@ -305,7 +474,7 @@ class SSEBroker:
         event_type: str | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch persisted non-quarantined events with strictly greater monotonic integer ID."""
-        events, _, _ = self._fetch_events_page(since_id, limit=limit, event_type=event_type)
+        events, _, _, _ = self._fetch_events_page(since_id, limit=limit, event_type=event_type)
         return events
 
     def latest_event_id(self) -> int:
@@ -326,6 +495,127 @@ class SSEBroker:
                     self._poller_last_id = start_id
                 self._poller_task = loop.create_task(self._shared_cross_instance_poller())
 
+    def _fetch_events_by_ids(self, event_ids: list[int]) -> tuple[list[dict[str, Any]], set[int]]:
+        """Fetch committed non-quarantined events matching specific IDs (for late-committing gap recovery)."""
+        if self._db is None or not event_ids:
+            return [], set()
+        ids = sorted({int(x) for x in event_ids if int(x) > 0})[:_MAX_PENDING_GAPS]
+        if not ids:
+            return [], set()
+        placeholders = ", ".join("?" for _ in ids)
+        quarantine_guard = (
+            "(e.finding_id IS NULL OR NOT EXISTS ("
+            "SELECT 1 FROM findings f WHERE f.id = e.finding_id "
+            "AND (COALESCE(f.quarantined, 0) = 1 OR f.status = 'quarantined')))"
+        )
+        with self._db.read() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT e.id, e.event_type, e.payload_json, e.created_at,
+                       CASE WHEN {quarantine_guard} THEN 1 ELSE 0 END AS is_visible
+                FROM events e
+                WHERE e.id IN ({placeholders})
+                ORDER BY e.id ASC
+                """,
+                tuple(ids),
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        found_raw_ids: set[int] = set()
+        for r in rows:
+            ev_id = int(r["id"])
+            found_raw_ids.add(ev_id)
+            if int(r["is_visible"]) != 1:
+                continue
+            payload = loads_json(r["payload_json"], {})
+            if not isinstance(payload, dict):
+                payload = {}
+            if payload.get("redacted") is True:
+                continue
+            if "id" in payload:
+                payload.setdefault("item_id", payload.pop("id"))
+            results.append(
+                {
+                    **payload,
+                    "id": ev_id,
+                    "type": _sanitize_event_type(str(r["event_type"])),
+                    "timestamp": str(r["created_at"]),
+                }
+            )
+        return results, found_raw_ids
+
+    async def _poll_once(self) -> None:
+        """Run one poller cycle: resolve pending sequence gaps, then fetch newly committed events."""
+        now_mono = time.monotonic()
+        with self._state_lock:
+            if not self._subscribers:
+                return
+            expired = [
+                gid for gid, ts in self._pending_gap_ids.items() if (now_mono - ts) > self._gap_ttl_seconds
+            ]
+            for gid in expired:
+                self._pending_gap_ids.pop(gid, None)
+            pending_ids = sorted(self._pending_gap_ids.keys())
+
+        if pending_ids:
+            try:
+                recovered, found_raw_ids = await asyncio.to_thread(self._fetch_events_by_ids, pending_ids)
+            except Exception:
+                recovered, found_raw_ids = [], set()
+            if found_raw_ids:
+                visible_recovered_ids = {int(ev["id"]) for ev in recovered if ev.get("id") is not None}
+                suppressed_recovered = found_raw_ids - visible_recovered_ids
+                to_deliver: list[dict[str, Any]] = []
+                with self._state_lock:
+                    for ev in recovered:
+                        ev_id = int(ev.get("id") or 0)
+                        if ev_id > 0 and ev_id not in self._poller_seen_ids:
+                            to_deliver.append(ev)
+                    for rid in found_raw_ids:
+                        self._mark_seen_locked(rid)
+                    for sid in suppressed_recovered:
+                        self._mark_suppressed_locked(sid)
+                    subscribers_snapshot = list(self._subscribers)
+                for ev in to_deliver:
+                    for queue in subscribers_snapshot:
+                        self._enqueue(queue, ev)
+
+        with self._state_lock:
+            if not self._subscribers:
+                return
+            cursor = self._poller_last_id
+        batch_limit = 100
+        for _ in range(20):
+            try:
+                missed, last_raw_id, raw_count, committed_ids = await asyncio.to_thread(
+                    self._fetch_events_page, cursor, limit=batch_limit, include_suppressed=True
+                )
+            except Exception:
+                break
+            prev_cursor = cursor
+            to_deliver = []
+            if last_raw_id > cursor:
+                cursor = last_raw_id
+                visible_ids = {int(ev["id"]) for ev in missed if ev.get("id") is not None}
+                suppressed_in_batch = committed_ids - visible_ids
+                with self._state_lock:
+                    for ev in missed:
+                        ev_id = int(ev.get("id") or 0)
+                        if ev_id > 0 and ev_id not in self._poller_seen_ids:
+                            to_deliver.append(ev)
+                    for cid in committed_ids:
+                        self._mark_seen_locked(cid)
+                    for sid in suppressed_in_batch:
+                        self._mark_suppressed_locked(sid)
+                    if last_raw_id > self._poller_last_id:
+                        self._record_gaps_locked(prev_cursor, last_raw_id, committed_ids, time.monotonic())
+                        self._poller_last_id = last_raw_id
+                    subscribers_snapshot = list(self._subscribers)
+                for ev in to_deliver:
+                    for queue in subscribers_snapshot:
+                        self._enqueue(queue, ev)
+            if raw_count < batch_limit:
+                break
+
     async def _shared_cross_instance_poller(self) -> None:
         """Single O(1) background task polling DB via asyncio.to_thread and fanning out to subscribers."""
         current_task = asyncio.current_task()
@@ -335,31 +625,7 @@ class SSEBroker:
                     if not self._subscribers:
                         break
                 await asyncio.sleep(self._poll_interval)
-                with self._state_lock:
-                    if not self._subscribers:
-                        break
-                    cursor = self._poller_last_id
-                batch_limit = 100
-                for _ in range(20):
-                    try:
-                        missed, last_raw_id, raw_count = await asyncio.to_thread(
-                            self._fetch_events_page, cursor, limit=batch_limit
-                        )
-                    except Exception:
-                        break
-                    if last_raw_id > cursor:
-                        cursor = last_raw_id
-                        with self._state_lock:
-                            if last_raw_id > self._poller_last_id:
-                                self._poller_last_id = last_raw_id
-                    if missed:
-                        with self._state_lock:
-                            subscribers_snapshot = list(self._subscribers)
-                        for ev in missed:
-                            for queue in subscribers_snapshot:
-                                self._enqueue(queue, ev)
-                    if raw_count < batch_limit:
-                        break
+                await self._poll_once()
         except asyncio.CancelledError:
             return
         finally:
@@ -390,13 +656,21 @@ class SSEBroker:
 
         try:
             if since_id is not None:
-                last_sent_id = int(since_id)
+                initial_floor_id = int(since_id)
             elif self._db is not None:
-                last_sent_id = await asyncio.to_thread(self.latest_event_id)
+                initial_floor_id = await asyncio.to_thread(self.latest_event_id)
             else:
-                last_sent_id = 0
+                initial_floor_id = 0
+            tracker = _GapTracker(initial_floor_id, gap_ttl_seconds=self._gap_ttl_seconds)
+            delivered_ids: OrderedDict[int, None] = OrderedDict()
 
-            self._ensure_poller_running(loop, last_sent_id)
+            def _record_delivered(ev_id: int) -> None:
+                delivered_ids[ev_id] = None
+                delivered_ids.move_to_end(ev_id)
+                while len(delivered_ids) > _MAX_SEEN_IDS:
+                    delivered_ids.popitem(last=False)
+
+            self._ensure_poller_running(loop, initial_floor_id)
             deadline = (loop.time() + max_duration_seconds) if max_duration_seconds is not None else None
             last_keepalive = loop.time()
 
@@ -405,7 +679,7 @@ class SSEBroker:
                 "timestamp": utc_now_iso(),
                 "message": "Connected to AI Watchdogs India live telemetry stream",
                 "subscribers": sub_count,
-                "last_event_id": last_sent_id,
+                "last_event_id": tracker.contiguous_id,
             }
             yield "retry: 5000\n" + self._format_sse("connected", init_payload)
             sent += 1
@@ -417,20 +691,43 @@ class SSEBroker:
                 replay_cursor = int(since_id)
                 replay_batch_size = 200
                 for _ in range(50):
-                    replayed, last_raw_id, raw_count = await asyncio.to_thread(
-                        self._fetch_events_page, replay_cursor, limit=replay_batch_size
+                    prev_replay_cursor = replay_cursor
+                    replayed, last_raw_id, raw_count, committed_ids = await asyncio.to_thread(
+                        self._fetch_events_page,
+                        replay_cursor,
+                        limit=replay_batch_size,
+                        include_suppressed=True,
                     )
+                    visible_ids = {int(ev["id"]) for ev in replayed if ev.get("id") is not None}
+                    suppressed_in_batch = committed_ids - visible_ids
                     if last_raw_id > replay_cursor:
                         replay_cursor = last_raw_id
+                        now_mono = time.monotonic()
+                        with self._state_lock:
+                            for sid in suppressed_in_batch:
+                                self._mark_suppressed_locked(sid)
+                            self._record_gaps_locked(prev_replay_cursor, last_raw_id, committed_ids, now_mono)
+                    suppressed_snapshot = self._get_suppressed_snapshot() | suppressed_in_batch
                     for ev in replayed:
                         ev_id = int(ev.get("id") or 0)
-                        if ev_id <= last_sent_id:
+                        if (
+                            ev_id <= initial_floor_id
+                            or ev_id <= tracker.contiguous_id
+                            or ev_id in delivered_ids
+                        ):
                             continue
-                        last_sent_id = ev_id
-                        yield self._format_sse(str(ev.get("type", "whisper")), ev, event_id=ev_id)
+                        _record_delivered(ev_id)
+                        tracker.observe(ev_id, time.monotonic(), suppressed_ids=suppressed_snapshot)
+                        yield self._format_sse(
+                            str(ev.get("type", "whisper")),
+                            ev,
+                            event_id=tracker.contiguous_id,
+                        )
                         sent += 1
                         if max_events is not None and sent >= max_events:
                             return
+                    if suppressed_in_batch and last_raw_id > tracker.high_water:
+                        tracker.observe(last_raw_id, time.monotonic(), suppressed_ids=suppressed_snapshot)
                     if raw_count < replay_batch_size:
                         break
 
@@ -439,13 +736,14 @@ class SSEBroker:
                 if deadline is not None:
                     remaining = deadline - loop.time()
                     if remaining <= 0:
+                        tracker.expire(time.monotonic(), suppressed_ids=self._get_suppressed_snapshot())
                         yield f": keepalive {utc_now_iso()}\n\n"
                         yield self._format_sse(
                             "reconnect",
                             {
                                 "type": "reconnect",
                                 "reason": "stream_cycle",
-                                "last_event_id": last_sent_id,
+                                "last_event_id": tracker.contiguous_id,
                                 "timestamp": utc_now_iso(),
                             },
                         )
@@ -456,11 +754,22 @@ class SSEBroker:
                     event = await asyncio.wait_for(queue.get(), timeout=max(0.05, wait_timeout))
                     ev_id_raw = event.get("id")
                     ev_id = int(ev_id_raw) if ev_id_raw is not None else None
-                    if ev_id is not None and ev_id <= last_sent_id:
-                        continue
+                    wire_id: int | None = None
                     if ev_id is not None:
-                        last_sent_id = ev_id
-                    yield self._format_sse(str(event.get("type", "whisper")), event, event_id=ev_id)
+                        if (
+                            ev_id <= initial_floor_id
+                            or ev_id <= tracker.contiguous_id
+                            or ev_id in delivered_ids
+                        ):
+                            continue
+                        _record_delivered(ev_id)
+                        tracker.observe(
+                            ev_id,
+                            time.monotonic(),
+                            suppressed_ids=self._get_suppressed_snapshot(),
+                        )
+                        wire_id = tracker.contiguous_id
+                    yield self._format_sse(str(event.get("type", "whisper")), event, event_id=wire_id)
                     sent += 1
                     last_keepalive = loop.time()
                     if max_events is not None and sent >= max_events:
@@ -468,13 +777,14 @@ class SSEBroker:
                 except asyncio.TimeoutError:
                     now_t = loop.time()
                     if deadline is not None and (deadline - now_t) <= 0:
+                        tracker.expire(time.monotonic(), suppressed_ids=self._get_suppressed_snapshot())
                         yield f": keepalive {utc_now_iso()}\n\n"
                         yield self._format_sse(
                             "reconnect",
                             {
                                 "type": "reconnect",
                                 "reason": "stream_cycle",
-                                "last_event_id": last_sent_id,
+                                "last_event_id": tracker.contiguous_id,
                                 "timestamp": utc_now_iso(),
                             },
                         )
@@ -488,10 +798,15 @@ class SSEBroker:
             task_to_cancel: asyncio.Task[None] | None = None
             with self._state_lock:
                 self._subscribers.discard(queue)
-                if not self._subscribers and self._poller_task is not None:
-                    if not self._poller_task.done():
-                        task_to_cancel = self._poller_task
-                    self._poller_task = None
+                if not self._subscribers:
+                    if self._poller_task is not None:
+                        if not self._poller_task.done():
+                            task_to_cancel = self._poller_task
+                        self._poller_task = None
+                    self._poller_last_id = 0
+                    self._pending_gap_ids.clear()
+                    self._poller_seen_ids.clear()
+                    self._suppressed_ids.clear()
             if task_to_cancel is not None:
                 task_to_cancel.cancel()
             if on_close is not None:

@@ -861,6 +861,42 @@ _X1_ALLOWED_FINDING_FIELDS = frozenset(
 )
 
 
+_DIGIT_COMMA_RE = re.compile(r"(?<=\d),(?=\d)")
+
+
+def _norm_text_for_quote(text: str) -> str:
+    """Normalize text for quote grounding while keeping comma-grouped numbers as single tokens."""
+    return _norm_text(_DIGIT_COMMA_RE.sub("", str(text or "")))
+
+
+def _norm_quote_matches_row(norm_quote: str, norm_row: str) -> bool:
+    """Match a quote normalized via ``_norm_text_for_quote`` on token/decimal/sign boundaries.
+
+    Prevents partial-number, comma-split, or sign-stripped substring false matches such as
+    ``"1,25,000 outstanding"``, ``"25,000 outstanding"``, ``"000 outstanding"``, ``"11,25"``
+    matching ``"11,25,000 outstanding"``, or ``"50.25 crore"`` matching ``"-50.25 crore"``.
+    """
+    if not norm_quote or not norm_row or norm_quote not in norm_row:
+        return False
+    first = norm_quote[0]
+    last = norm_quote[-1]
+    if first.isdigit():
+        left_guard = r"(?<!\w)(?<!\d\.)(?<!-)"
+    elif first.isalnum() or first == "_":
+        left_guard = r"(?<!\w)(?<!\d\.)"
+    elif first == ".":
+        left_guard = r"(?<!\d)"
+    else:
+        left_guard = ""
+    if last.isalnum() or last == "_":
+        right_guard = r"(?!\w)(?!\.\d)"
+    elif last == ".":
+        right_guard = r"(?!\d)"
+    else:
+        right_guard = ""
+    return re.search(f"{left_guard}{re.escape(norm_quote)}{right_guard}", norm_row) is not None
+
+
 def _reading_rows_by_page(reading_entry: dict[str, Any]) -> dict[int, list[tuple[int, dict[str, Any], str]]]:
     """Index verified Stage 2 reading rows strictly by their page number (never including summary text)."""
     extraction = reading_entry.get("extraction") if isinstance(reading_entry.get("extraction"), dict) else {}
@@ -874,7 +910,7 @@ def _reading_rows_by_page(reading_entry: dict[str, Any]) -> dict[int, list[tuple
         rp_raw = row.get("page", default_page)
         rp = int(rp_raw) if isinstance(rp_raw, int) and not isinstance(rp_raw, bool) and rp_raw >= 1 else default_page
         parts = [str(v) for v in row.values() if v is not None and str(v).strip()]
-        by_page.setdefault(rp, []).append((idx, row, _norm_text(" ".join(parts))))
+        by_page.setdefault(rp, []).append((idx, row, _norm_text_for_quote(" ".join(parts))))
     return by_page
 
 
@@ -1458,9 +1494,14 @@ def verify_cross_check_submission(
                 grounding_failed = True
                 errors.append(f"{q_where}.verbatim_quote must be >= 8 normalized characters.")
                 continue
-            # Page-exact matching strictly against verified rows on q_page (never summary or wrong page!)
+            norm_vq_match = _norm_text_for_quote(vq)
+            # Page-exact token-bounded matching strictly against verified rows on q_page (never summary or wrong page!)
             page_rows = rows_by_tid_page.get(rtid, {}).get(q_page, [])
-            quote_hits = [(r_idx, r_dict) for r_idx, r_dict, r_norm in page_rows if norm_vq in r_norm]
+            quote_hits = [
+                (r_idx, r_dict)
+                for r_idx, r_dict, r_norm in page_rows
+                if _norm_quote_matches_row(norm_vq_match, r_norm)
+            ]
             if not quote_hits:
                 grounding_failed = True
                 errors.append(
