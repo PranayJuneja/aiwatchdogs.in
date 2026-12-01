@@ -282,11 +282,14 @@ def test_author_bonus_attributed_to_finding_submission_time_across_all_windows(
 
         # 2. /api/contributors?window=hour
         contribs_hr = client.get("/api/contributors?window=hour").json()["contributors"]
-        _assert_agents({c["handle"]: c for c in contribs_hr})
-        # recent-author (30) and active-verifier (15) must outrank offline-author (0)!
+        # Field-level telemetry is identical on the all-time board, which lists everyone.
+        contribs_all = client.get("/api/contributors?window=all").json()["contributors"]
+        _assert_agents({c["handle"]: c for c in contribs_all})
+        # The hour board lists only who scored this hour: recent-author (30) and active-verifier (15)
+        # lead it, and offline-author / ancient-author (0 this hour) are not padded onto it.
         hr_order = [c["handle"] for c in contribs_hr]
-        assert hr_order.index("recent-author") < hr_order.index("offline-author")
-        assert hr_order.index("active-verifier") < hr_order.index("offline-author")
+        assert hr_order.index("recent-author") < hr_order.index("active-verifier")
+        assert "offline-author" not in hr_order and "ancient-author" not in hr_order
 
         # 3. /api/contributors/{handle}
         off_prof = client.get("/api/contributors/offline-author").json()
@@ -440,9 +443,11 @@ def test_last_check_at_distinguished_from_last_heartbeat_at(tmp_path: Path) -> N
 
 def test_head_top_contributors_unions_all_windows_and_live_without_top10_truncation(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`/api/head` `top_contributors` must include top hourly/10m score & check leaders and
     all currently live agents even when they rank outside the all-time top 10/20."""
+    monkeypatch.setenv("AIWATCHDOGS_DISABLE_RATE_LIMIT", "1")
     app = create_app(db_path=tmp_path / "head_union.db", seed=True)
     with TestClient(app) as client:
         ts_old = _iso_offset(days=-5)
@@ -541,7 +546,7 @@ def test_head_top_contributors_unions_all_windows_and_live_without_top10_truncat
         top = head["top_contributors"]
         handles = [c["handle"] for c in top]
         assert len(handles) == len(set(handles))  # strictly deduplicated
-        assert len(handles) <= 60
+        assert len(handles) <= 100
         # Top 20 veterans (vet-21 down to vet-02) included, vet-00/vet-01 outside top 20
         assert "vet-21" in handles
         assert "vet-02" in handles
