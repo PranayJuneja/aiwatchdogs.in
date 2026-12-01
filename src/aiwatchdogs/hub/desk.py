@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 from fastapi import HTTPException, status
 
 from aiwatchdogs.core.coding_agents import normalize_coding_agent, normalize_coding_agent_model
+from aiwatchdogs.core.models import AUDIT_CONTEXT_FIELDS
 from aiwatchdogs.core.plain import plain_brief
 from aiwatchdogs.core.rti import generate_rti_draft
 from aiwatchdogs.core.safety import (
@@ -12047,6 +12048,26 @@ class DeskService:
     ) -> dict[str, Any]:
         task_payload = loads_json(cand["payload_json"], {})
         instructions = cand["instructions"]
+        if (
+            cand["task_type"] == "peer_verify"
+            and isinstance(task_payload, dict)
+            and "audit_context_fields" not in task_payload
+            and conn is not None
+        ):
+            # Leases created before audit inputs were snapshotted (including tie-breaks).
+            source = conn.execute(
+                "SELECT t.payload_json FROM findings f "
+                "JOIN tasks t ON t.id = f.task_id WHERE f.id = ?",
+                (cand["target_finding_id"],),
+            ).fetchone()
+            if source is not None:
+                original = loads_json(source["payload_json"], {})
+                if isinstance(original, dict):
+                    task_payload["audit_context_fields"] = {
+                        k: original[k] for k in AUDIT_CONTEXT_FIELDS if k in original
+                    }
+                    if not task_payload.get("context") and isinstance(original.get("context"), dict):
+                        task_payload["context"] = original["context"]
         # Keep 2nd-model corroboration strictly blind while pinning target_pages (including for
         # any -r2 tasks already queued before target_pages persistence was added).
         if isinstance(task_payload, dict) and isinstance(task_payload.get("context"), dict):
@@ -12294,15 +12315,14 @@ class DeskService:
                 for code in supported_methodologies
                 if str(code or "").strip()
             }
-            if parsed_methods:
-                if not website_observations:
-                    parsed_methods.discard("W1")
-                if not document_reading:
-                    parsed_methods.discard("R1")
-                if not swarm_tasks:
-                    parsed_methods.discard("S1")
-                    parsed_methods.discard("X1")
-                allowed_methods = parsed_methods
+            if not website_observations:
+                parsed_methods.discard("W1")
+            if not document_reading:
+                parsed_methods.discard("R1")
+            if not swarm_tasks:
+                parsed_methods.discard("S1")
+                parsed_methods.discard("X1")
+            allowed_methods = parsed_methods
         with self.db.transaction() as conn:
             agent = self._authenticate_agent(conn, token, required=True)
             assert agent is not None
@@ -12730,6 +12750,8 @@ class DeskService:
                         )
                         common_params.append(f'%"effective_model":"{escape_like(reader_model_norm)}"%')
                 if allowed_methods is not None:
+                    if not allowed_methods:
+                        return None
                     sorted_allowed = sorted(allowed_methods)
                     mph = ",".join("?" for _ in sorted_allowed)
                     common_clauses.append(
@@ -15352,6 +15374,7 @@ class DeskService:
         )
 
         server_ctx = task_payload.get("context")
+        audit_context_fields = {k: task_payload[k] for k in AUDIT_CONTEXT_FIELDS if k in task_payload}
         coding_agent_name = str(_row_get(agent, "coding_agent", "") or "")
         coding_agent_model = str(_row_get(agent, "coding_agent_model", "") or "")
 
@@ -15560,6 +15583,7 @@ class DeskService:
             # Auto-create 3 independent peer_verify tasks with full bound manifest
             pv_payload: dict[str, Any] = {
                 "finding_id": finding_id,
+                "audit_context_fields": audit_context_fields,
                 "submitted_by": agent["handle"],
                 "review_type": "computational_reproduction",
                 "methodology_code": method_code,

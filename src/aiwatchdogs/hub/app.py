@@ -1226,7 +1226,7 @@ def create_app(
         offset: int = Query(default=0, ge=0, le=1_000_000),
         limit: int = Query(default=25, ge=1, le=MAX_TASK_PAGE),
     ) -> dict[str, Any]:
-        response.headers["Cache-Control"] = _DETAIL_READ_CACHE
+        response.headers["Cache-Control"] = "no-store" if task_status == "open" else _DETAIL_READ_CACHE
         return desk.list_mission_tasks(slug, status_filter=task_status, q=q, kind=kind, offset=offset, limit=limit)
 
     @application.get(f"/api/missions/{UNION_BUDGET_PROJECT_SLUG}/{{filename}}")

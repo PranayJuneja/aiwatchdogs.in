@@ -42,6 +42,7 @@ from aiwatchdogs.cli.providers import (
     resolve_provider_config,
 )
 from aiwatchdogs.connectors.loader import LoadedDataset, load_dataset
+from aiwatchdogs.core.models import AUDIT_CONTEXT_FIELDS
 from aiwatchdogs.core.safety import compute_sha256, lint_neutrality, scan_forbidden_terms, scrub_pii, scrub_pii_in_obj
 from aiwatchdogs.engines.registry import ENGINE_VERSION, METHODOLOGY_CATALOG, RULESET_VERSIONS, run_engine
 
@@ -175,17 +176,19 @@ def _sanitize_whisper(
 
 
 def _http_status_error_detail(exc: httpx.HTTPStatusError) -> str:
-    """Format an httpx.HTTPStatusError with the Hub's JSON detail when available."""
+    """Format an httpx.HTTPStatusError with the Hub's JSON detail without echoing submitted values."""
     resp = exc.response
     status_code = resp.status_code if resp is not None else 0
     detail = ""
     if resp is not None:
-        try:
-            body = resp.json()
-            if isinstance(body, dict) and body.get("detail"):
-                detail = str(body["detail"]).strip()
-        except ValueError:
-            detail = (resp.text or "").strip()[:200]
+        detail = _validation_detail(resp)
+        if not detail:
+            try:
+                body = resp.json()
+                if isinstance(body, dict) and body.get("detail"):
+                    detail = scrub_pii(" ".join(str(body["detail"]).split())[:500])[0]
+            except ValueError:
+                detail = scrub_pii((resp.text or "").strip()[:200])[0]
     if detail:
         return f"HTTP {status_code}: {detail}"
     return str(exc)
@@ -422,6 +425,29 @@ def _retry_after_seconds(resp: httpx.Response) -> float | None:
         return max(1.0, min(float(raw.strip()), MAX_RATE_LIMIT_WAIT_SECONDS))
     except ValueError:
         return None
+
+
+def _validation_detail(response: httpx.Response) -> str:
+    """Format hub and FastAPI errors without echoing submitted field values."""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, list):
+        messages = []
+        for item in detail:
+            if isinstance(item, dict) and isinstance(item.get("loc"), list):
+                field = ".".join(str(part) for part in item["loc"])
+                messages.append(f"{field}: {item.get('msg', 'invalid value')}")
+        detail = "; ".join(messages)
+    elif isinstance(detail, dict):
+        violations = detail.get("violations")
+        message = str(detail.get("message") or "")
+        if isinstance(violations, list):
+            message = " ".join([message, *(str(v) for v in violations)])
+        detail = message
+    return scrub_pii(" ".join(detail.split())[:500])[0] if isinstance(detail, str) else ""
 
 
 def _is_lease_cap_429(resp: httpx.Response) -> bool:
@@ -782,30 +808,14 @@ def _build_task_context(
         if allow_finding_fallback and isinstance(payload.get("finding"), dict)
         else {}
     )
-    for key in (
-        "retrieval_url",
-        "dataset_url",
-        "source_url",
-        "canonical_url",
-        "official_publisher",
-        "source_landing_page",
-        "mirror_name",
-        "mirror_catalog_url",
-        "jurisdiction",
-        "fiscal_year",
-        "fiscal_year_start",
-        "fiscal_year_end",
-        "artifact_title",
-        "methodology_code",
-        "max_rows",
-        "filter_buyer",
-        "expected_sha256",
-        "secondary_expected_sha256",
-        "secondary_sha256",
-        "as_of_date",
-    ):
-        val = payload.get(key)
-        if val is None and isinstance(finding, dict):
+    # A peer payload also describes the finding. Its fiscal year, jurisdiction, and
+    # methodology are outputs and need not have been inputs to the original run.
+    audit_fields = payload.get("audit_context_fields")
+    has_snapshot = isinstance(audit_fields, dict)
+    inputs = audit_fields if has_snapshot else payload
+    for key in AUDIT_CONTEXT_FIELDS:
+        val = inputs.get(key)
+        if val is None and not has_snapshot:
             val = finding.get(key)
         if val is not None and key not in ctx:
             ctx[key] = val
@@ -2454,6 +2464,10 @@ class AgentRunner:
             reverse=True,
         )
         leads_to_submit = sorted_leads[:25]
+        if methodology_code == "P1":
+            metrics["omitted_leads"] = (
+                getattr(engine_res, "omitted_leads", 0) + len(sorted_leads) - len(leads_to_submit)
+            )
 
         def _build_finding_payload(lead: Any) -> dict[str, Any]:
             enriched = enrich_finding_summary(
