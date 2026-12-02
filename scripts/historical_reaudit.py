@@ -135,7 +135,7 @@ def replay(cache, version):
 
     expected = {"v1": V1, "v2": V2}[version]
     rev = subprocess.check_output(["git", "-C", str(Path(ub.__file__).parent), "rev-parse", "HEAD"], text=True).strip()
-    if rev != expected or not RULESET_VERSIONS["P1"].endswith(version):
+    if rev != expected or not all(RULESET_VERSIONS[c].endswith(version) for c in PROJECTS):
         raise ValueError(f"Set PYTHONPATH to the {expected} checkout's src directory")
     selected = set(json.loads((cache / "tasks.json").read_bytes()))
     out = cache / rev
@@ -213,9 +213,14 @@ def snapshot(cache, dest):
                            "rulesets": dict(Counter(r["ruleset_version"] for r in rows)),
                            "status": dict(Counter(r["status"] for r in rows)),
                            "with_corrections": sum(bool(r["correction_count"]) for r in rows)}
+        unmatched = 0
         for row in rows:
             task_id = row["task_id"].removeprefix("prj-")
-            p = tasks[task_id]["payload"]
+            task = tasks.get(task_id)
+            if task is None:
+                unmatched += 1
+                continue
+            p = task["payload"]
             if (row["artifact_sha256"], row["secondary_sha256"]) != (
                 p["expected_sha256"], p.get("secondary_expected_sha256")
             ):
@@ -237,6 +242,8 @@ def snapshot(cache, dest):
                 old["printed_lines_sha256"] = digest(printed)
                 old["redacted_lines"] = [line for _, _, line in printed if line and "[REDACTED" in line]
             public.append(old)
+        if unmatched:
+            inventory[code]["unmatched_task_findings"] = unmatched
     dest.mkdir(parents=True, exist_ok=True)
     write_json(dest / "inventory.json", inventory)
     write_lines(dest / "published.jsonl", sorted(public, key=lambda r: (r["task_id"], r["id"])))
@@ -395,7 +402,8 @@ def compare(cache, dest, baseline):
     if len(selected) != len(summary):
         raise ValueError("Incomplete task selection")
     dest.mkdir(parents=True, exist_ok=True)
-    write_lines(dest / "manifest.jsonl", sorted(manifest, key=lambda r: (r["task_id"], r["line"], r["rule"])))
+    manifest.sort(key=lambda r: (r["task_id"], r["line"], r["rule"], r["fiscal_year"]))
+    write_lines(dest / "manifest.jsonl", manifest)
     write_lines(dest / "renames.jsonl", sorted(renames, key=lambda r: (r["task_id"], r["estimates"][0])))
     write_lines(dest / "readings.jsonl", sorted(changed_readings, key=lambda r: (r["task_id"], r["line"])))
     with (dest / "tasks.csv").open("w", newline="", encoding="utf-8") as stream:
@@ -408,7 +416,8 @@ def compare(cache, dest, baseline):
             continue
         entry = {k: r[k] for k in ("finding_id", "task_id", "line", "fiscal_year", "action")}
         old = r["published"]["metrics"]
-        for tag, metrics in (("published", old), ("v2", r["v2_reading"])):
+        v2_metrics = r["v2_reading"] or (r["v2"]["metrics"] if r["v2"] else {})
+        for tag, metrics in (("published", old), ("v2", v2_metrics)):
             for metric in ("budget_estimate", "revised_estimate", "actual"):
                 entry[f"{tag}_{metric}_crore"] = metrics.get(metric)
             keys = ("unspent", "unspent_pct") if "unspent" in old else ("revised_cut", "revised_cut_pct")
